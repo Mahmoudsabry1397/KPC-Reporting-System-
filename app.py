@@ -77,11 +77,20 @@ else:
     st.warning("Team storage is not configured: uploaded pump reports and dynamometer cards are used for this "
                "report only and are not remembered for next week.")
 
-weekly = st.file_uploader(
-    "Weekly files: Foresite exports (file name must contain ESP, RRL or NF), the well test sheet "
-    "(file name contains TEST) and the WhatsApp chat (.txt)",
-    accept_multiple_files=True, type=["csv", "xlsx", "xlsm", "txt"])
+st.subheader("1. Weekly data")
+XL = ["csv", "xlsx", "xlsm"]
+esp_files = st.file_uploader("ESP data from Foresite (Excel or CSV; every sheet is read; several files allowed)",
+                             accept_multiple_files=True, type=XL, key="esp")
+rrl_files = st.file_uploader("RRL data from Foresite (Excel or CSV)", accept_multiple_files=True, type=XL, key="rrl")
+nf_files = st.file_uploader("NF data from Foresite (Excel or CSV)", accept_multiple_files=True, type=XL, key="nf")
+test_file = st.file_uploader("Well test sheet (Excel)", type=["xlsx", "xlsm"], key="test")
+chat_file = st.file_uploader("WhatsApp chat export for the week (.txt)", type=["txt"], key="chat")
+weekly = [(f, "ESP__") for f in (esp_files or [])] + [(f, "RRL__") for f in (rrl_files or [])] + \
+         [(f, "NF__") for f in (nf_files or [])] + ([(test_file, "TEST__")] if test_file else []) + \
+         ([(chat_file, "")] if chat_file else [])
+have_data = bool(esp_files or rrl_files or nf_files)
 
+st.subheader("2. Optional files")
 pdfs = st.file_uploader(
     "ForeSite ESP analysis reports (PDF) - optional. Upload a new one after a workover or pump change; "
     "the well is detected from the report and older reports are kept as history.",
@@ -99,10 +108,11 @@ with st.expander("Settings files (optional) - use these instead of the stored ve
     up_curves = st.file_uploader("pump_curves.xlsx", type=["xlsx"], key="curves")
 
 if weekly:
-    st.write("How the weekly files will be used:")
-    st.table([{"File": f.name, "Recognised as": tool_main.classify(f.name) or "not used"} for f in weekly])
+    st.write("Files selected: " + ", ".join(f"{lab or 'chat'}: {n}" for lab, n in (
+        ("ESP", len(esp_files or [])), ("RRL", len(rrl_files or [])), ("NF", len(nf_files or [])),
+        ("well test", 1 if test_file else 0), ("chat", 1 if chat_file else 0))))
 
-if st.button("Generate report", type="primary", disabled=not weekly):
+if st.button("Generate report", type="primary", disabled=not have_data):
     logs, result, notes = [], None, []
     try:
         with st.spinner("Building the report - this can take a minute or two..."):
@@ -116,8 +126,8 @@ if st.button("Generate report", type="primary", disabled=not weekly):
                     logs.append(f"Team storage: {n} stored file(s) loaded")
                 elif os.path.isdir(os.path.join(BASE, "data")):
                     shutil.copytree(os.path.join(BASE, "data"), data, dirs_exist_ok=True)
-                for f in list(weekly) + list(pdfs or []) + list(dynas or []):
-                    with open(os.path.join(inp, os.path.basename(f.name)), "wb") as fh:
+                for f, prefix in weekly + [(x, "") for x in list(pdfs or []) + list(dynas or [])]:
+                    with open(os.path.join(inp, prefix + os.path.basename(f.name)), "wb") as fh:
                         fh.write(f.getbuffer())
                 for up, dest in ((up_rules, os.path.join(sett, "rules.xlsx")),
                                  (up_curves, os.path.join(sett, "pump_curves.xlsx")),
@@ -148,7 +158,7 @@ if st.button("Generate report", type="primary", disabled=not weekly):
                             notes.append(f"The report was built, but saving to team storage failed: {e}")
         st.session_state["logs"], st.session_state["result"], st.session_state["notes"] = logs, result, notes
         if result is None:
-            st.error("No Foresite data was found. Check that the file names contain ESP, RRL or NF.")
+            st.error("No Foresite data was found in the ESP / RRL / NF files. Check that the files are the Foresite exports.")
     except Exception:
         st.session_state["logs"], st.session_state["result"], st.session_state["notes"] = logs, None, []
         st.error("The tool stopped with an error. Details are below - send them together with the input files.")
