@@ -1,0 +1,17 @@
+# weekly data and results (client data - never commit)
+input/*
+!input/_put_weekly_files_here.md
+output/*
+!output/.gitkeep
+settings/pump_reports/*.pdf
+!settings/pump_reports/.gitkeep
+
+# local files
+.deps_ok
+__pycache__/
+*.pyc
+~$*
+
+# local copy of the stored data (pump report history, dynacards)
+data/*
+!data/.gitkeep

@@ -1,0 +1,363 @@
+"""Weekly report tool - run with run.bat (or: python main.py).
+
+Put the week's files in the 'input' folder:
+  * Foresite exports (csv or xlsx, any number of sheets): file name contains ESP, RRL or NF
+  * well test sheet (xlsx): file name contains TEST
+  * WhatsApp chat export (txt)
+Outputs go to the 'output' folder: the Word report and a check file (Excel).
+"""
+import os
+import re
+import shutil
+import sys
+import traceback
+import pandas as pd
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE)
+from tool.config import load_rules, load_master, wkey, num  # noqa: E402
+from tool.readers import read_foresite, read_tests, read_chat  # noqa: E402
+from tool import analysis as an  # noqa: E402
+from tool import charts as ch  # noqa: E402
+from tool import pump as pp  # noqa: E402
+from tool import dyna as dy  # noqa: E402
+from tool.report import build_report  # noqa: E402
+
+INPUT = os.path.join(BASE, "input")
+OUTPUT = os.path.join(BASE, "output")
+SETTINGS = os.path.join(BASE, "settings")
+ASSETS = os.path.join(SETTINGS, "assets")
+
+
+def classify(fname):
+    stem = os.path.splitext(fname)[0].upper()
+    ext = os.path.splitext(fname)[1].lower()
+    if ext == ".txt":
+        return "chat"
+    if ext in (".png", ".jpg", ".jpeg"):
+        return "dyna"
+    if ext == ".pdf":
+        return "pdf"
+    if ext not in (".csv", ".xlsx", ".xlsm", ".xls"):
+        return None
+    if "TEST" in stem:
+        return "test"
+    if re.search(r"(^|[^A-Z])ESP", stem):
+        return "ESP"
+    if re.search(r"RRL|SRP", stem):
+        return "RRL"
+    if re.search(r"(^|[^A-Z])NF", stem):
+        return "NF"
+    return None
+
+
+LOG = print
+
+
+def log(msg):
+    LOG(msg)
+
+
+def short(d):
+    return d.strftime("%d-%b")
+
+
+def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_dir=None):
+    """Run the tool. Folders default to input / output / settings next to this file.
+    Returns (word_report_path, check_file_path), or None when there was nothing to do."""
+    global INPUT, OUTPUT, SETTINGS, ASSETS, LOG, DATA
+    INPUT = input_dir or os.path.join(BASE, "input")
+    OUTPUT = output_dir or os.path.join(BASE, "output")
+    SETTINGS = settings_dir or os.path.join(BASE, "settings")
+    ASSETS = os.path.join(SETTINGS, "assets")
+    DATA = data_dir or os.path.join(BASE, "data")  # kept between runs: pump report history, dynacards, wells master
+    os.makedirs(DATA, exist_ok=True)
+    LOG = log_fn or (lambda m: print(m, flush=True))
+    os.makedirs(OUTPUT, exist_ok=True)
+    tmp = os.path.join(OUTPUT, "_charts")
+    os.makedirs(tmp, exist_ok=True)
+    rules, overrides = load_rules(os.path.join(SETTINGS, "rules.xlsx"))
+
+    files = {"ESP": [], "RRL": [], "NF": [], "test": [], "chat": [], "dyna": [], "pdf": []}
+    for f in sorted(os.listdir(INPUT)):
+        if f.startswith("~$") or f.startswith("_"):
+            continue
+        k = classify(f)
+        if k:
+            files[k].append(os.path.join(INPUT, f))
+        elif os.path.isfile(os.path.join(INPUT, f)):
+            log(f"  (skipped unknown file: {f})")
+    log("Input files found: " + ", ".join(f"{k}={len(v)}" for k, v in files.items()))
+
+    wells = {}  # lift -> {well: df}
+    for lift in ("ESP", "RRL", "NF"):
+        wells[lift] = {}
+        for p in files[lift]:
+            log(f"Reading {lift} data: {os.path.basename(p)}")
+            for w, df in read_foresite(p).items():
+                wells[lift][w] = df if w not in wells[lift] else wells[lift][w].combine_first(df)
+    all_dfs = [df for lift in wells.values() for df in lift.values()]
+    if not all_dfs:
+        log("No Foresite data found in the input files.")
+        return None
+    t0, t1 = an.report_window(all_dfs, rules)
+    period = f"{t0.day} {t0.strftime('%b')} to {(t1 - pd.Timedelta(days=1)).day} " \
+             f"{(t1 - pd.Timedelta(days=1)).strftime('%b %Y')}"
+    log(f"Report period: {period}")
+
+    os.makedirs(os.path.join(SETTINGS, "pump_reports"), exist_ok=True)
+    for pdf in files["pdf"]:
+        pp.archive_pump_pdf(pdf, DATA, log)
+    pump_recs = pp.read_pump_reports([os.path.join(SETTINGS, "pump_reports"), os.path.join(DATA, "pump_reports")], log)
+    curves = pp.read_curves(os.path.join(SETTINGS, "pump_curves.xlsx"))
+    log(f"ESP analysis (pump) reports: {len(pump_recs)}   pump curves: {len(curves)}")
+    if rules.get("include_pump_wells_without_data"):
+        have = {wkey(w) for lift in wells.values() for w in lift}
+        for rec in pump_recs.values():
+            if wkey(rec["well"]) not in have:
+                wells["ESP"][rec["well"]] = pd.DataFrame()
+
+    tests = read_tests(files["test"][0]) if files["test"] else None
+    if tests is not None:
+        log(f"Well test sheet: {len(tests)} tests read")
+    chat = read_chat(files["chat"][0]) if files["chat"] else []
+    log(f"Chat: {len(chat)} messages read")
+
+    well_lift = {w: lift for lift, d in wells.items() for w in d}
+    data_master = os.path.join(DATA, "settings", "wells_master.xlsx")
+    if not os.path.exists(data_master):
+        os.makedirs(os.path.dirname(data_master), exist_ok=True)
+        if os.path.exists(os.path.join(SETTINGS, "wells_master.xlsx")):
+            shutil.copyfile(os.path.join(SETTINGS, "wells_master.xlsx"), data_master)
+    master = load_master(data_master, well_lift)
+
+    results = []
+    for lift in ("ESP", "RRL", "NF"):
+        for w in sorted(wells[lift], key=lambda x: x.upper()):
+            m = dict(master.get(wkey(w), {}) or {})
+            rec0 = pump_recs.get(wkey(w)) if lift == "ESP" else None
+            if rec0 and not m.get("Nameplate amps") and rec0.get("np_a"):
+                m["Nameplate amps"] = rec0["np_a"]
+            results.append(an.analyse_well(w, lift, wells[lift][w], t0, t1, rules, m, overrides))
+            log(f"  {lift:3s} {w:16s} downtime {results[-1]['down_pct']:6.2f}%  ({results[-1]['mode']})")
+
+    per_chat, chat_events = an.link_chat(chat, [r["well"] for r in results], t0, t1)
+
+    # ---- dynamometer cards (optional screenshots, last uploaded one is reused)
+    today = pd.Timestamp.today().normalize()
+    dyna_saved, dyna_unmatched = dy.store_uploads(files["dyna"], [r["well"] for r in results if r["lift"] == "RRL"],
+                                                  DATA, today)
+    if dyna_unmatched:
+        log("  Dynacard files not matched to an RRL well: " + ", ".join(dyna_unmatched))
+
+    # ---- per-well report fields
+    rows, test_info = [], []
+    for r in results:
+        k = r["key"]
+        alias = (master.get(k, {}) or {}).get("Test sheet name")
+        t = an.select_test(tests, wkey(alias) if alias else k, t0, t1, rules)
+        o = r["override"] or {}
+        msgs = sorted(per_chat.get(k, []), key=lambda m: m["ts"])
+        tagged = [m for m in msgs if m["tag_wells"]]
+        rec = pump_recs.get(k) if r["lift"] == "ESP" else None
+        pump_info, calc_cls = None, None
+        if rec and not rec.get("incomplete"):
+            df = r["df"] if r["df"] is not None else pd.DataFrame()
+
+            def med(col, thr):
+                if col not in df:
+                    return None
+                x = df[col].dropna()
+                x = x[(x > thr) & (x.index >= t0) & (x.index < t1)]
+                return float(x.median()) if len(x) else None
+            weekly = {"freq": med("freq", num(rules["esp_freq_run_min"], 1)), "amps": med("amps", num(rules["esp_amps_run_min"], 2)),
+                      "pip": med("pip", 0), "mtemp": med("mtemp", 0),
+                      "rate": float(t["liq"]) if t and not pd.isna(t["liq"]) else None,
+                      "bsw": float(t["bsw"]) if t and not pd.isna(t["bsw"]) else None}
+            a = pp.assess(rec, weekly, rules)
+            calc_cls = a["cls"]
+            curve = curves.get(wkey(rec["pump_model"]))
+            pchart = os.path.join(tmp, f"{k}_pump.png")
+            ch.pump_chart(rec, a, curve, pchart)
+            age = (t1 - rec["applicable"]).days if not pd.isna(rec["applicable"]) else None
+            foot = (f"Source: ForeSite ESP analysis report {rec['file']} (applicable date "
+                    f"{rec['applicable']:%d-%b-%Y}, analysis run {rec['analysis_date']:%d-%b-%Y}). "
+                    "Pump operating range is scaled with frequency; weekly liquid rate is the last well test."
+                    + ("" if curve is not None else " No pump head curve loaded (settings/pump_curves.xlsx)."))
+            pump_info = {"rec": rec, "a": a, "equip": pp.equipment_rows(rec), "design": pp.design_rows(rec, a, weekly, t),
+                         "chart": pchart, "foot": foot, "age": age, "curve": curve is not None, "weekly": weekly}
+        op = o.get("Operating point") or calc_cls or an.operating_point(tagged) or "-"
+        stopped = r["down_pct"] >= 99
+        status_note = (o.get("Status note") or "").strip()
+        bullets = list(r["bullets"])
+        if t and not pd.isna(t["oil"]):
+            bw = "" if pd.isna(t["bsw"]) else f", water cut {t['bsw']:.0f}%"
+            lq = "" if pd.isna(t["liq"]) else f"{t['liq']:.0f} bfpd, "
+            bullets.insert(0, f"Last well test ({t['date'].strftime('%d-%b')}): {lq}{t['oil']:.0f} bopd{bw}.")
+        if pump_info:
+            pos = 1 if bullets and bullets[0].startswith("Last well test") else 0
+            for i, bl in enumerate(pp.pump_bullets(rec, pump_info["a"], pump_info["weekly"])):
+                bullets.insert(pos + i, bl)
+        if o.get("Extra comment"):
+            bullets.append(str(o["Extra comment"]))
+        obs_msg = next((m for m in reversed(tagged) if m["obs"]), None)
+        rec_msgs = [m for m in reversed(tagged) if m["recs"]]
+        recs, recs_date = [], ""
+        for m in rec_msgs:
+            for x in m["recs"]:
+                if x not in recs:
+                    recs.append(x)
+            recs_date = recs_date or short(m["ts"])
+        use_chat = bool(rules.get("include_chat_comments", True))
+        row = {
+            "well": r["well"], "lift": r["lift"], "down_pct": r["down_pct"], "state_end": r["state_end"],
+            "oil": "" if not t or pd.isna(t["oil"]) else f"{t['oil']:.0f}",
+            "gas": an.fmt_gas(t["gas"]) if t else "-",
+            "bsw": "" if not t or pd.isna(t["bsw"]) else (f"{t['bsw']:.0f}" if t["bsw"] >= 10 else f"{t['bsw']:.1f}"),
+            "op_point": op, "test_date": short(t["date"]) if t else "-",
+            "status_text": status_note or "Stopped", "status_note": status_note, "bullets": bullets,
+            "pump": pump_info,
+            "dyna": dy.pick(DATA, k, dyna_saved.get(k, []), today, num(rules["dyna_old_days"], 14)) if r["lift"] == "RRL" else None,
+            "obs": [x for x in obs_msg["obs"] if not (x.endswith(":") and len(x) < 70)] if (use_chat and obs_msg) else [], "obs_date": short(obs_msg["ts"]) if obs_msg else "",
+            "recs": recs if use_chat else [], "recs_date": recs_date, "chart": os.path.join(tmp, f"{k}.png") if r["has_data"] else None,
+        }
+        rows.append(row)
+        test_info.append({"Well": r["well"], "Lift": r["lift"], "Test used": t["date"].date() if t else None,
+                          "Test age (days)": t["age_days"] if t else None,
+                          "Tests inside report week": t["n_in_window"] if t else 0,
+                          "BOPD": t["oil"] if t else None, "BFPD": t["liq"] if t else None, "BS&W": t["bsw"] if t else None,
+                          "Suggested test-sheet name": "" if t else an.suggest_names(tests, k),
+                          "Flag": "no test found" if not t else ("old test" if t["age_days"] > num(rules["old_test_days"], 30) else "")})
+        if row["chart"]:
+            ch.well_chart(r, t0, t1, row["chart"])
+
+    # ---- summary data
+    counts = {"total": len(results), **{l: sum(1 for r in results if r["lift"] == l) for l in ("ESP", "RRL", "NF")}}
+    rs = {l: (sum(1 for r in results if r["lift"] == l and r["down_pct"] < 99 and r["state_end"] != "Stopped"),
+              sum(1 for r in results if r["lift"] == l and (r["down_pct"] >= 99 or r["state_end"] == "Stopped")))
+          for l in ("ESP", "RRL", "NF") if counts[l]}
+    names = [r["well"] for r in results]
+    charts = {"running": os.path.join(tmp, "_running.png"), "downtime": os.path.join(tmp, "_downtime.png"),
+              "uptime": os.path.join(tmp, "_uptime.png")}
+    ch.running_stopped_chart(rs, charts["running"])
+    ch.bar_chart(names, [r["down_h"] for r in results], "Downtime (hours)", charts["downtime"], "hours",
+                 color=ch.RED, fmt="{:.1f}")
+    ch.bar_chart(names, [r["uptime_h"] for r in results], "Uptime (hours)", charts["uptime"], "hours",
+                 ref=(t1 - t0).total_seconds() / 3600, fmt="{:.0f}")
+
+    ev_rows = []
+    for r in results:
+        k = r["key"]
+        near = [m for m in per_chat.get(k, [])]
+        for e in r["events"]:
+            note = ""
+            cands = sorted(near, key=lambda m: (not m["tag_wells"], m["ts"]))
+            for m in cands:
+                first = (m["obs"][0] if m["obs"] else m["text"].split("\n")[0])
+                if first.lower().startswith("daily surveillance"):
+                    continue
+                if e["start"] - pd.Timedelta(minutes=90) <= m["ts"] <= e["end"] + pd.Timedelta(minutes=90):
+                    note = first[:110]
+                    break
+            ev_rows.append({"well": r["well"], "lift": r["lift"], "start": e["start"].strftime("%d-%b %H:%M"),
+                            "end": "still stopped" if e["end"] >= t1 else e["end"].strftime("%d-%b %H:%M"), "dur_h": e["dur_min"] / 60, "note": note,
+                            "_ts": e["start"]})
+    ev_rows.sort(key=lambda e: (e["well"], e["_ts"]))
+
+    rec_rows = []
+    for row in rows:
+        for x in row["recs"][:3]:
+            rec_rows.append({"well": row["well"], "lift": row["lift"], "date": row["recs_date"], "text": x})
+
+    exc = []
+    stopped = [r["well"] for r in results if r["down_pct"] >= 99]
+    if stopped:
+        exc.append("Stopped for the whole week: " + ", ".join(stopped) + ".")
+    with_dt = [f"{r['well']} ({r['down_pct']:.1f}%)" for r in results if 0 < r["down_pct"] < 99]
+    if with_dt:
+        exc.append("Wells with downtime: " + ", ".join(with_dt) + ".")
+    nodata = [r["well"] for r in results if not r["has_data"]]
+    if nodata:
+        exc.append("No Foresite data for: " + ", ".join(nodata) + ".")
+    low = [r["well"] for r in results if r["mode"].startswith("secondary")]
+    if low:
+        exc.append("Downtime judged from secondary signals only (power parameters missing): " + ", ".join(low) + ".")
+    old = [t["Well"] for t in test_info if t["Flag"] == "old test"]
+    if old:
+        exc.append(f"Rates from a test older than {num(rules['old_test_days'], 30):.0f} days: " + ", ".join(old) + ".")
+
+    oor = [f"{x['well']} ({x['op_point']})" for x in rows if x["pump"] and x["pump"]["a"]["cls"] not in (None, "In range")]
+    if oor:
+        exc.append("Operating point outside the middle of the pump range: " + ", ".join(oor) + ".")
+    stale = [x["well"] for x in rows if x["pump"] and x["pump"]["age"] is not None
+             and x["pump"]["age"] > num(rules["pump_report_old_days"], 180)]
+    if stale:
+        exc.append(f"ESP analysis report older than {num(rules['pump_report_old_days'], 180):.0f} days (re-run in ForeSite): "
+                   + ", ".join(stale) + ".")
+    if dyna_unmatched:
+        exc.append("Dynacard files not matched to an RRL well (put the well name in the file name): "
+                   + ", ".join(dyna_unmatched) + ".")
+    ctx = {"title": str(rules["report_title"]), "period": period, "prepared_by": str(rules["prepared_by"]),
+           "assets": ASSETS, "tmp": tmp, "rows": rows, "counts": counts, "charts": charts, "events": ev_rows,
+           "recs": rec_rows, "exceptions": exc, "pump_old_days": num(rules["pump_report_old_days"], 180)}
+    out_docx = os.path.join(OUTPUT, f"{rules['report_prefix']}_{t0.day}_{t0.strftime('%b')}_to_"
+                                    f"{(t1 - pd.Timedelta(days=1)).day}_{(t1 - pd.Timedelta(days=1)).strftime('%b')}.docx")
+    build_report(ctx, out_docx)
+    log(f"Word report: {out_docx}")
+
+    # ---- check file
+    out_xlsx = out_docx.replace(".docx", "_CHECK.xlsx").replace(rules["report_prefix"], "check_" + rules["report_prefix"])
+    summary = pd.DataFrame([{
+        "Well": r["well"], "Lift": r["lift"], "Downtime % (used)": round(r["down_pct"], 2),
+        "Downtime % (calculated)": round(r["calc_down_pct"], 2), "Downtime h": round(r["down_h"], 2),
+        "Uptime h": round(r["uptime_h"], 2), "Stops": len(r["events"]), "State at end": r["state_end"],
+        "Method": r["mode"], "Notes": " | ".join(r["notes"])} for r in results])
+    events = pd.DataFrame([{"Well": e["well"], "Lift": e["lift"], "Stop": e["start"], "Restart": e["end"],
+                            "Duration (h)": round(e["dur_h"], 3), "Chat note": e["note"]} for e in ev_rows])
+    cov = []
+    for r in results:
+        df = r["df"]
+        if df is None or df.empty:
+            cov.append({"Well": r["well"], "Channel": "(no data)", "Readings": 0})
+            continue
+        for c in df.columns:
+            s = df[c].dropna()
+            cov.append({"Well": r["well"], "Channel": c, "Readings": len(s),
+                        "Min": s.min() if len(s) else None, "Median": s.median() if len(s) else None,
+                        "Max": s.max() if len(s) else None, "Zero readings": int((s <= 0).sum())})
+    pump_check = pd.DataFrame([{
+        "Well": x["well"], "Report file": x["pump"]["rec"]["file"], "Applicable date": x["pump"]["rec"]["applicable"].date(),
+        "Report age (days)": x["pump"]["age"], "Pump": x["pump"]["rec"].get("pump_model"), "Stages": x["pump"]["rec"].get("stages"),
+        "Range min (bpd)": round(x["pump"]["a"]["qmin"]), "Range max (bpd)": round(x["pump"]["a"]["qmax"]),
+        "Frequency used (Hz)": round(x["pump"]["a"]["f"], 1), "Weekly rate (bpd)": x["pump"]["a"]["q"],
+        "Position in range (%)": None if x["pump"]["a"]["pos_pct"] is None else round(x["pump"]["a"]["pos_pct"]),
+        "Operating point (calculated)": x["pump"]["a"]["cls"], "ForeSite report status": x["pump"]["rec"].get("status"),
+        "Head curve loaded": x["pump"]["curve"]} for x in rows if x["pump"]])
+    dyna_check = pd.DataFrame([{"Well": x["well"], "Dynacard files": ", ".join(os.path.basename(p) for p in x["dyna"]["paths"]),
+                                "Status": x["dyna"]["status"], "Date": x["dyna"]["date"].date()}
+                               for x in rows if x["dyna"]] + [{"Well": "(not matched)", "Dynacard files": u, "Status": "ignored"}
+                                                              for u in dyna_unmatched])
+    ch_ev = pd.DataFrame(chat_events)
+    with pd.ExcelWriter(out_xlsx, engine="openpyxl") as xw:
+        summary.to_excel(xw, sheet_name="Downtime summary", index=False)
+        events.to_excel(xw, sheet_name="Downtime events", index=False)
+        pd.DataFrame(test_info).to_excel(xw, sheet_name="Well test used", index=False)
+        pd.DataFrame(cov).to_excel(xw, sheet_name="Data coverage", index=False)
+        ch_ev.to_excel(xw, sheet_name="Chat events", index=False)
+        pump_check.to_excel(xw, sheet_name="Pump data", index=False)
+        dyna_check.to_excel(xw, sheet_name="Dynacards", index=False)
+        for ws in xw.book.worksheets:
+            for col in ws.columns:
+                width = max(len(str(c.value)) if c.value is not None else 0 for c in col[:60])
+                ws.column_dimensions[col[0].column_letter].width = min(max(width + 2, 10), 70)
+    log(f"Check file: {out_xlsx}")
+    log("Done.")
+    return out_docx, out_xlsx
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        print("\nThe tool stopped with an error. Please send the message above (and the input files) for a fix.")
