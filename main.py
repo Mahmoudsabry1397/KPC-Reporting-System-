@@ -34,6 +34,9 @@ def classify(fname):
     ext = os.path.splitext(fname)[1].lower()
     if ext == ".txt":
         return "chat"
+    for tag, kind in (("ESP__", "ESP"), ("RRL__", "RRL"), ("NF__", "NF"), ("TEST__", "test")):
+        if stem.startswith(tag) and ext in (".csv", ".xlsx", ".xlsm", ".xls"):
+            return kind  # explicit prefix added by the web app
     if ext in (".png", ".jpg", ".jpeg"):
         return "dyna"
     if ext == ".pdf":
