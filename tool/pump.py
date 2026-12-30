@@ -252,17 +252,14 @@ def design_rows(rec, a, weekly, test):
 
 
 def equipment_rows(rec):
-    """Equipment details only (no design results)."""
+    """Equipment details retained on the ESP page; analysis metadata is omitted."""
     def f0(v, d=0, unit=""):
         return "-" if v is None else f"{v:,.{d}f}{unit}"
-    app = rec.get("applicable")
     return [
         ["Pump", f"{rec.get('pump_mfr', '')} {rec.get('pump_model', '')}".strip(), "Motor",
          f"{rec.get('motor_mfr', '')} {rec.get('motor_model', '')}".strip()],
-        ["Stages", f0(rec.get("stages")), "Nameplate", f"{f0(rec.get('np_hp'))} hp, {f0(rec.get('np_v'))} V, {f0(rec.get('np_a'))} A"],
-        ["Operating range (at analysis Hz)", f"{f0(rec.get('qmin'))} - {f0(rec.get('qmax'))} bpd",
-         "Max Hz (motor HP / shaft / intake)",
-         f"{f0(rec.get('max_hz_motor'), 1)} / {f0(rec.get('max_hz_shaft'), 1)} / {f0(rec.get('max_hz_intake'), 1)}"],
-        ["Head tuning factor", f0(rec.get("head_tuning"), 4), "ESP analysis date",
-         "-" if app is None or pd.isna(app) else f"{app:%d-%b-%Y}"],
+        ["Stages", f0(rec.get("stages")), "Nameplate",
+         f"{f0(rec.get('np_hp'))} hp, {f0(rec.get('np_v'))} V, {f0(rec.get('np_a'))} A"],
+        ["Operating range (at analysis frequency)", f"{f0(rec.get('qmin'))} - {f0(rec.get('qmax'))} bpd",
+         "Operating frequency", f0(rec.get("freq"), 1, " Hz")],
     ]

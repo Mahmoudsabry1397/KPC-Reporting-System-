@@ -23,8 +23,10 @@ def step_series(s, idx):
     if s.empty:
         return pd.Series(np.nan, index=idx)
     s = s[~s.index.duplicated(keep="last")].sort_index()
-    r = s.reindex(s.index.union(idx)).ffill().reindex(idx)
-    return r.bfill()
+    gaps = s.index.to_series().diff().dt.total_seconds().dropna()
+    cadence = float(gaps[gaps > 0].median()) if (gaps > 0).any() else 600.0
+    max_age_min = int(min(max(3 * cadence / 60.0, 60.0), 360.0))
+    return s.reindex(s.index.union(idx)).sort_index().ffill(limit=max_age_min).reindex(idx)
 
 
 def find_runs(mask, min_len):
@@ -53,40 +55,27 @@ def _live(df, col, thr, min_pts):
 
 # ------------------------------------------------------------------ downtime engines
 def downtime_esp(df, idx, rules):
+    """Confirm ESP downtime only when all usable electrical indicators are zero."""
     thr_a, thr_f = num(rules["esp_amps_run_min"], 2), num(rules["esp_freq_run_min"], 1)
     minstop = num(rules["esp_min_stop_min"], 5)
     notes = []
     if df.empty:
         return None, "no data", notes
-    amps_live, freq_live = _live(df, "amps", thr_a, 3), _live(df, "freq", thr_f, 1)
-    if amps_live or freq_live:
-        down = pd.Series(False, index=idx)
-        if amps_live:
-            down |= step_series(df["amps"], idx) <= thr_a
-        if freq_live:
-            down |= step_series(df["freq"], idx) <= thr_f
-        mode = "power signals (amps/frequency)"
-        if not amps_live:
-            notes.append("Motor amps channel has no usable data; frequency used.")
-        if not freq_live:
-            notes.append("Motor frequency channel has no usable data; amps used.")
-    else:
-        sec = [c for c in ("pip", "mtemp", "vib", "vibz", "itemp") if c in df]
-        live = [c for c in sec if _live(df, c, 1e-4 if c.startswith("vib") else 1, 3)]
-        if not live:
-            down = pd.Series(True, index=idx)
-            mode = "all channels zero"
-            notes.append("Every channel reads zero for the whole week: well treated as stopped / sensors off.")
-        else:
-            zs = []
-            for c in live:
-                thr = 1e-4 if c.startswith("vib") else 1
-                zs.append((step_series(df[c], idx) <= thr).astype(int))
-            frac = pd.concat(zs, axis=1).mean(axis=1)
-            down = frac > 0.5
-            mode = "secondary signals only (LOW CONFIDENCE)"
-            notes.append("Power parameters (amps/frequency) not available: downtime judged from PIP, motor temperature "
-                         "and vibration only. Please verify.")
+    usable = []
+    if "amps" in df and _live(df, "amps", thr_a, 3):
+        usable.append(("amps", thr_a))
+    if "freq" in df and _live(df, "freq", thr_f, 3):
+        usable.append(("freq", thr_f))
+    if not usable:
+        notes.append("Usable motor current/frequency evidence is unavailable. Sensor and pressure readings alone do not confirm ESP downtime.")
+        return None, "insufficient electrical evidence", notes
+    signals = [step_series(df[col], idx) for col, _ in usable]
+    checks = [(sig <= thr) & sig.notna() for sig, (_, thr) in zip(signals, usable)]
+    down = pd.concat(checks, axis=1).all(axis=1)
+    down &= pd.concat([sig.notna() for sig in signals], axis=1).all(axis=1)
+    mode = "motor " + " + ".join(col for col, _ in usable)
+    if len(usable) == 1:
+        notes.append(f"Only {usable[0][0]} provided usable electrical evidence; verify against operating records.")
     ev, keep, ignored = find_runs(down, minstop)
     if ignored:
         notes.append(f"{ignored} stop(s) shorter than {minstop:g} min ignored.")
@@ -99,18 +88,19 @@ def downtime_rrl(df, idx, rules):
     notes = []
     if df.empty:
         return None, "no data", notes
-    down = pd.Series(False, index=idx)
-    mode = ""
-    if _live(df, "spm", thr, 1):
-        down |= step_series(df["spm"], idx) <= thr
-        mode = "SPM"
+    signals = []
+    if "spm" in df and _live(df, "spm", thr, 1):
+        signals.append((step_series(df["spm"], idx) <= thr, "SPM"))
     if "maxload" in df and "minload" in df and _live(df, "maxload", 0, 3):
-        zero_load = (step_series(df["maxload"], idx) <= 0) & (step_series(df["minload"], idx) <= 0)
-        down |= zero_load
-        mode = (mode + " + loads").strip(" +")
-    if not mode:
-        notes.append("No SPM or load data: downtime could not be calculated.")
+        signals.append(((step_series(df["maxload"], idx) <= 0) &
+                        (step_series(df["minload"], idx) <= 0), "load"))
+    if not signals:
+        notes.append("No usable SPM or load data; downtime could not be confirmed.")
         return None, "no data", notes
+    down = pd.concat([x[0].rename(x[1]) for x in signals], axis=1).all(axis=1)
+    mode = " + ".join(x[1] for x in signals)
+    if len(signals) == 1:
+        notes.append(f"Downtime based on {signals[0][1]} only; verify against independent evidence.")
     ev, keep, ignored = find_runs(down, minstop)
     if ignored:
         notes.append(f"{ignored} idle/stop period(s) shorter than {minstop:g} min ignored.")
@@ -258,10 +248,12 @@ def analyse_well(name, lift, df, t0, t1, rules, master, ovr):
             r["events"] = ev
             r["down_min"] = float(keep.sum())
             r["state_end"] = "Stopped" if bool(keep.iloc[-1]) else "Running"
+        else:
+            r["state_end"] = "Unknown"
     else:
         r["mode"] = "no data"
-        r["state_end"] = "No data"
-        r["notes"].append("No Foresite data for this well in the input files.")
+        r["state_end"] = "Unknown"
+        r["notes"].append("No ForeSite data for this well in the input files; uptime/downtime cannot be determined.")
     r["window_min"] = total
     r["calc_down_pct"] = r["down_min"] / total * 100 if total else 0.0
     r["down_pct"] = r["calc_down_pct"]
@@ -280,7 +272,8 @@ def analyse_well(name, lift, df, t0, t1, rules, master, ovr):
             if r["down_pct"] >= 99:
                 r["state_end"] = "Stopped"
     r["down_h"] = r["down_min"] / 60
-    r["uptime_h"] = total / 60 - r["down_h"]
+    r["unknown_h"] = (total / 60) if r["state_end"] == "Unknown" else 0.0
+    r["uptime_h"] = max(0.0, total / 60 - r["down_h"] - r["unknown_h"])
     r["bullets"] = draft_bullets(r, rules, master)
     return r
 
@@ -303,6 +296,38 @@ def select_test(tests, key, t0, t1, rules):
     return {"date": row["Date"], "oil": row["BOPD"], "liq": row["BFPD"], "bsw": row["BSW"], "gas": row["Gas"],
             "age_days": int((t1 - pd.Timedelta(days=1) - row["Date"]).days), "status": row["Status"],
             "n_in_window": int(((tests["Key"] == key) & (tests["Date"] >= t0) & (tests["Date"] < t1)).sum())}
+
+
+def select_test_history(tests, key, t1, limit=4):
+    """Return the latest valid well tests on or before the report end."""
+    if tests is None or tests.empty:
+        return []
+    sub = tests[tests["Key"] == key].copy()
+    if sub.empty:
+        sub = tests[tests["Key"].str.startswith(key) |
+                    tests["Key"].apply(lambda k: k != "" and key.startswith(k) and len(k) > 4)].copy()
+    sub = sub[sub["Date"] < t1].sort_values("Date").tail(limit)
+    out, previous = [], None
+    for _, row in sub.iterrows():
+        item = {"date": row["Date"], "oil": row["BOPD"], "liq": row["BFPD"],
+                "bsw": row["BSW"], "gas": row["Gas"], "gor": row["GOR"], "status": row["Status"]}
+        if previous is None:
+            item["remark"] = "Latest available test in the selected history."
+        else:
+            remarks = []
+            for field, label, unit in (("oil", "Oil rate", "BOPD"), ("liq", "Liquid rate", "BFPD"),
+                                       ("bsw", "Water cut", "percentage points")):
+                a, b = previous.get(field), item.get(field)
+                if pd.notna(a) and pd.notna(b):
+                    change = float(b) - float(a)
+                    if abs(change) < 1e-9:
+                        remarks.append(f"{label} remained broadly unchanged.")
+                    else:
+                        remarks.append(f"{label} {'increased' if change > 0 else 'decreased'} by {abs(change):.1f} {unit} versus the previous test.")
+            item["remark"] = " ".join(remarks) or "Insufficient comparable values for a test-to-test assessment."
+        out.append(item)
+        previous = item
+    return out
 
 
 def fmt_gas(g):

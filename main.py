@@ -61,6 +61,19 @@ def log(msg):
     LOG(msg)
 
 
+
+def professional_comment(value):
+    """Light editorial cleanup without changing the technical meaning."""
+    text = re.sub(r"\\s+", " ", str(value or "")).strip(" -*•")
+    if not text:
+        return ""
+    text = re.sub(r"^(observation|comment|remark)\\s*:\\s*", "", text, flags=re.I)
+    text = text[0].upper() + text[1:]
+    if text[-1] not in ".!?":
+        text += "."
+    return text
+
+
 def short(d):
     return d.strftime("%d-%b")
 
@@ -158,7 +171,9 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     for r in results:
         k = r["key"]
         alias = (master.get(k, {}) or {}).get("Test sheet name")
-        t = an.select_test(tests, wkey(alias) if alias else k, t0, t1, rules)
+        test_key = wkey(alias) if alias else k
+        t = an.select_test(tests, test_key, t0, t1, rules)
+        history = an.select_test_history(tests, test_key, t1, 4) if r["lift"] == "ESP" else []
         o = r["override"] or {}
         msgs = sorted(per_chat.get(k, []), key=lambda m: m["ts"])
         tagged = [m for m in msgs if m["tag_wells"]]
@@ -219,7 +234,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
             "bsw": "" if not t or pd.isna(t["bsw"]) else (f"{t['bsw']:.0f}" if t["bsw"] >= 10 else f"{t['bsw']:.1f}"),
             "op_point": op, "test_date": short(t["date"]) if t else "-",
             "status_text": status_note or "Stopped", "status_note": status_note, "bullets": bullets,
-            "pump": pump_info,
+            "pump": pump_info, "production_history": history,
             "dyna": dy.pick(DATA, k, dyna_saved.get(k, []), today, num(rules["dyna_old_days"], 14)) if r["lift"] == "RRL" else None,
             "obs": [x for x in obs_msg["obs"] if not (x.endswith(":") and len(x) < 70)] if (use_chat and obs_msg) else [], "obs_date": short(obs_msg["ts"]) if obs_msg else "",
             "recs": recs if use_chat else [], "recs_date": recs_date, "chart": os.path.join(tmp, f"{k}.png") if r["has_data"] else None,
@@ -260,7 +275,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
                 if first.lower().startswith("daily surveillance"):
                     continue
                 if e["start"] - pd.Timedelta(minutes=90) <= m["ts"] <= e["end"] + pd.Timedelta(minutes=90):
-                    note = first[:110]
+                    note = professional_comment(first)[:180]
                     break
             ev_rows.append({"well": r["well"], "lift": r["lift"], "start": e["start"].strftime("%d-%b %H:%M"),
                             "end": "still stopped" if e["end"] >= t1 else e["end"].strftime("%d-%b %H:%M"), "dur_h": e["dur_min"] / 60, "note": note,
@@ -300,6 +315,31 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     if dyna_unmatched:
         exc.append("Dynacard files not matched to an RRL well (put the well name in the file name): "
                    + ", ".join(dyna_unmatched) + ".")
+    quality_rows = []
+    for r in results:
+        df = r["df"]
+        if df is None or df.empty:
+            quality_rows.append({"well": r["well"], "issue": "No ForeSite telemetry received",
+                                 "classification": "Data availability", "impact": "Operating condition cannot be assessed from telemetry.",
+                                 "action": "Check communication and data acquisition."})
+            continue
+        power_cols = [c for c in ("amps", "freq") if c in df and df[c].notna().any()]
+        if not power_cols:
+            quality_rows.append({"well": r["well"], "issue": "Motor current and frequency parameters unavailable",
+                                 "classification": "Data availability", "impact": "Electrical operating state cannot be confirmed from available power tags.",
+                                 "action": "Verify VSD/RTU communication and tag mapping; do not infer shutdown from missing tags."})
+        surface_cols = [c for c in ("thp", "csg", "fpress") if c in df and df[c].notna().any()]
+        if not surface_cols:
+            quality_rows.append({"well": r["well"], "issue": "Surface pressure parameters unavailable",
+                                 "classification": "Data availability", "impact": "Surface pressure trend assessment is limited.",
+                                 "action": "Check surface sensor status and ForeSite tag mapping."})
+        sensor_cols = [c for c in ("pip", "mtemp", "itemp", "vib", "vibz", "dhp", "dht") if c in df and df[c].notna().any()]
+        zero_cols = [c for c in sensor_cols if (pd.to_numeric(df[c], errors="coerce").dropna() == 0).all()]
+        if zero_cols:
+            quality_rows.append({"well": r["well"], "issue": "Sensor parameter(s) continuously reporting zero: " + ", ".join(zero_cols),
+                                 "classification": "Potential sensor/data issue", "impact": "Values may be invalid and should not be interpreted as actual downhole conditions without verification.",
+                                 "action": "Validate sensor health, signal scaling, and channel mapping."})
+
     ctx = {"title": str(rules["report_title"]), "period": period, "prepared_by": str(rules["prepared_by"]),
            "assets": ASSETS, "tmp": tmp, "rows": rows, "counts": counts, "charts": charts, "events": ev_rows,
            "recs": rec_rows, "exceptions": exc, "pump_old_days": num(rules["pump_report_old_days"], 180)}
@@ -313,10 +353,11 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     summary = pd.DataFrame([{
         "Well": r["well"], "Lift": r["lift"], "Downtime % (used)": round(r["down_pct"], 2),
         "Downtime % (calculated)": round(r["calc_down_pct"], 2), "Downtime h": round(r["down_h"], 2),
-        "Uptime h": round(r["uptime_h"], 2), "Stops": len(r["events"]), "State at end": r["state_end"],
+        "Uptime h": round(r["uptime_h"], 2), "Unknown h": round(r.get("unknown_h", 0), 2),
+        "Stops": len(r["events"]), "State at end": r["state_end"],
         "Method": r["mode"], "Notes": " | ".join(r["notes"])} for r in results])
     events = pd.DataFrame([{"Well": e["well"], "Lift": e["lift"], "Stop": e["start"], "Restart": e["end"],
-                            "Duration (h)": round(e["dur_h"], 3), "Chat note": e["note"]} for e in ev_rows])
+                            "Duration (h)": round(e["dur_h"], 3), "Engineering comment": e["note"]} for e in ev_rows])
     cov = []
     for r in results:
         df = r["df"]
@@ -346,7 +387,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         events.to_excel(xw, sheet_name="Downtime events", index=False)
         pd.DataFrame(test_info).to_excel(xw, sheet_name="Well test used", index=False)
         pd.DataFrame(cov).to_excel(xw, sheet_name="Data coverage", index=False)
-        ch_ev.to_excel(xw, sheet_name="Chat events", index=False)
+        ch_ev.to_excel(xw, sheet_name="Event context", index=False)
         pump_check.to_excel(xw, sheet_name="Pump data", index=False)
         dyna_check.to_excel(xw, sheet_name="Dynacards", index=False)
         for ws in xw.book.worksheets:

@@ -21,44 +21,41 @@ PAGE_W, PAGE_H = 27.94, 21.59  # US Letter landscape (cm), same as the existing 
 
 # ------------------------------------------------------------------ cover
 def make_cover(assets, title, period, prepared_by, path):
-    fig = plt.figure(figsize=(11, 8.5))
+    fig = plt.figure(figsize=(11, 8.5), facecolor="#F4F7F9")
     ax = fig.add_axes([0, 0, 1, 1])
-    ax.imshow(mpimg.imread(os.path.join(assets, "cover_bg.png")), aspect="auto", extent=[0, 1, 0, 1])
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.axis("off")
-    ax.add_patch(Rectangle((0.0, 0.0), 1, 1, color="white", alpha=0.18, lw=0))
-    ax.add_patch(FancyBboxPatch((0.2, 0.30), 0.6, 0.42, boxstyle="round,pad=0.005,rounding_size=0.02",
-                                fc="white", ec="none", alpha=0.78))
+    bg = os.path.join(assets, "cover_bg.png")
+    if os.path.exists(bg):
+        ax.imshow(mpimg.imread(bg), aspect="auto", extent=[0, 1, 0, 1], alpha=0.28)
+    ax.set_xlim(0, 1); ax.set_ylim(0, 1); ax.axis("off")
+    ax.add_patch(Rectangle((0, 0), 1, 1, color="#F7F9FB", alpha=0.68, lw=0))
+    ax.add_patch(Rectangle((0, 0.965), 1, 0.035, color="#1F5F7F", lw=0))
+    ax.add_patch(Rectangle((0, 0), 1, 0.018, color="#B01E1E", lw=0))
 
-    def logo(name, x, y, wfrac, anchor="left"):
+    def logo(name, x, y, width, height):
         p = os.path.join(assets, name)
-        if not os.path.exists(p):
-            return
+        if not os.path.exists(p): return
         im = mpimg.imread(p)
-        h, w = im.shape[:2]
-        wi = wfrac * 11
-        hf = wi * h / w / 8.5
-        x0 = x if anchor == "left" else x - wfrac if anchor == "right" else x - wfrac / 2
-        a = fig.add_axes([x0, y, wfrac, hf])
-        a.imshow(im)
-        a.axis("off")
+        a = fig.add_axes([x, y, width, height])
+        a.imshow(im); a.axis("off")
 
-    logo("logo_weatherford.png", 0.03, 0.84, 0.17)
-    logo("logo_khalda.png", 0.97, 0.80, 0.14, anchor="right")
-    logo("logo_foresite.png", 0.5, 0.60, 0.26, anchor="center")
-    ax.text(0.5, 0.52, title, ha="center", va="center", fontsize=44, fontweight="bold", color="#B01E1E")
-    ax.text(0.5, 0.43, period, ha="center", va="center", fontsize=17, fontweight="bold", color="#222222")
-    for i, lab in enumerate(["Wells\nSummary", "Downtime\nAnalysis", "Recommended\nActions"]):
-        x = 0.235 + i * 0.19
-        ax.add_patch(FancyBboxPatch((x, 0.315), 0.165, 0.075, boxstyle="round,pad=0.003,rounding_size=0.015",
-                                    fc="#E8F1F6", ec="#1F5F7F", lw=1.2))
-        ax.text(x + 0.0825, 0.352, lab, ha="center", va="center", fontsize=10.5, fontweight="bold", color="#1F3F5F")
-    ax.add_patch(FancyBboxPatch((0.36, 0.215), 0.28, 0.06, boxstyle="round,pad=0.003,rounding_size=0.01",
-                                fc="#1F3F5F", ec="none"))
-    ax.text(0.5, 0.245, f"Prepared By: {prepared_by}", ha="center", va="center", fontsize=11, color="white",
-            fontweight="bold")
-    fig.savefig(path, dpi=110)
+    logo("logo_weatherford.png", 0.055, 0.83, 0.20, 0.09)
+    logo("logo_khalda.png", 0.755, 0.82, 0.19, 0.10)
+    ax.add_patch(FancyBboxPatch((0.10, 0.25), 0.80, 0.48,
+                                boxstyle="round,pad=0.012,rounding_size=0.018",
+                                fc="white", ec="#D5E0E7", lw=1.2, alpha=0.97))
+    logo("logo_foresite.png", 0.39, 0.615, 0.22, 0.075)
+    ax.text(0.5, 0.515, title, ha="center", va="center", fontsize=30,
+            fontweight="bold", color="#A51D2D", wrap=True)
+    ax.add_patch(Rectangle((0.28, 0.455), 0.44, 0.004, color="#1F5F7F", lw=0))
+    ax.text(0.5, 0.405, period, ha="center", va="center", fontsize=17,
+            fontweight="bold", color="#263746")
+    ax.text(0.5, 0.325, "WELL PERFORMANCE  |  PRODUCTION  |  SURVEILLANCE",
+            ha="center", va="center", fontsize=10, color="#506575", fontweight="bold")
+    ax.text(0.5, 0.17, f"Prepared by  {prepared_by}", ha="center", va="center",
+            fontsize=11, color="#263746", fontweight="bold")
+    ax.text(0.5, 0.105, "WEEKLY ENGINEERING REPORT", ha="center", va="center",
+            fontsize=9, color="#71808C")
+    fig.savefig(path, dpi=160, facecolor=fig.get_facecolor())
     plt.close(fig)
 
 
@@ -302,20 +299,30 @@ def build_report(ctx, out_path):
     _heading(doc, "Downtime Events", 13, page_break=True, space_before=0)
     if ctx["events"]:
         ev_rows = [[e["well"], e["lift"], e["start"], e["end"], f"{e['dur_h']:.2f}", e["note"]] for e in ctx["events"][:80]]
-        _table(doc, ["Well", "Type", "Stop", "Restart", "Duration (h)", "Chat note near the event"],
+        _table(doc, ["Well", "Type", "Stop", "Restart", "Duration (h)", "Engineering comment"],
                [4.0, 1.8, 3.6, 3.6, 2.4, 10.0], ev_rows, size=8.5, align_center=(1, 2, 3, 4))
         if len(ctx["events"]) > 80:
             _para(doc, f"{len(ctx['events']) - 80} more events are listed in the check file.", size=8, italic=True, color=GREY)
     else:
         _para(doc, "No downtime events were detected for the wells with Foresite data.")
 
+    # ---- Data quality and availability
+    _heading(doc, "Data Quality & Parameter Availability", 16, page_break=True, space_before=0)
+    quality = ctx.get("quality", [])
+    if quality:
+        qrows = [[q["well"], q["issue"], q["classification"], q["impact"], q["action"]] for q in quality]
+        _table(doc, ["Well", "Identified Issue", "Classification", "Assessment Impact", "Required Action"],
+               [3.2, 6.0, 3.2, 6.0, 6.0], qrows, size=8)
+    else:
+        _para(doc, "No parameter-availability or zero-reading issues were detected by the automated checks.")
+
     # ---- Recommended actions
     _heading(doc, "Recommended Actions", 16, page_break=True, space_before=0)
     if ctx["recs"]:
-        _table(doc, ["Well", "Type", "Date", "Recommendation (from the surveillance chat)"], [4.0, 1.8, 2.6, 17.0],
+        _table(doc, ["Well", "Type", "Date", "Recommended Action"], [4.0, 1.8, 2.6, 17.0],
                [[r["well"], r["lift"], r["date"], r["text"]] for r in ctx["recs"]], size=9, align_center=(1, 2))
     else:
-        _para(doc, "No recommendations were found in the chat for this period.")
+        _para(doc, "No recommendations were available for this reporting period.")
 
     # ---- Well pages
     first = True
@@ -326,11 +333,11 @@ def build_report(ctx, out_path):
         for t in w["bullets"]:
             _bullet(doc, t, size=10)
         if w["obs"]:
-            _para(doc, f"Field observations (chat, {w['obs_date']}):", size=9, italic=True, color=GREY, after=0)
+            _para(doc, f"Engineering observations ({w['obs_date']}):", size=9, italic=True, color=GREY, after=0)
             for t in w["obs"][:4]:
                 _bullet(doc, t, size=9, italic=True, color=GREY)
         if w["recs"]:
-            _para(doc, f"Recommendations (chat, {w['recs_date']}):", size=9, italic=True, color=GREY, after=0)
+            _para(doc, f"Recommended actions ({w['recs_date']}):", size=9, italic=True, color=GREY, after=0)
             for t in w["recs"][:2]:
                 _bullet(doc, t, size=9, italic=True, color=GREY)
         if w["chart"]:
@@ -355,10 +362,23 @@ def build_report(ctx, out_path):
                      space_before=0)
             _kv_table(doc, pi["equip"], [5.2, 7.5, 5.5, 7.2])
             _para(doc, "", size=4, after=0)
-            _para(doc, "ESP analysis (design) vs this week", size=10.5, bold=True, color=NAVY, after=2)
-            _table(doc, ["Parameter", "ESP analysis", "This week", "Comment"], [6.0, 4.5, 4.5, 10.4],
-                   pi["design"], size=8.5, align_center=(1, 2))
-            _para(doc, "", size=4, after=0)
+            history = w.get("production_history", [])
+            _heading(doc, "Production History – Latest Available Well Tests", 11)
+            if history:
+                hrows = []
+                for ht in history:
+                    def hv(v, d=1):
+                        try:
+                            return "-" if v is None or np.isnan(float(v)) else f"{float(v):,.{d}f}"
+                        except (TypeError, ValueError):
+                            return "-"
+                    hrows.append([ht["date"].strftime("%d-%b-%Y"), hv(ht.get("liq"), 0),
+                                  hv(ht.get("oil"), 0), hv(ht.get("bsw"), 1),
+                                  hv(ht.get("gas"), 2), ht.get("remark", "")])
+                _table(doc, ["Test Date", "BFPD", "BOPD", "BS&W (%)", "Gas Rate", "Engineering Remarks"],
+                       [3.2, 2.4, 2.4, 2.6, 2.5, 13.8], hrows, size=8, align_center=(0, 1, 2, 3, 4))
+            else:
+                _para(doc, "No historical well-test records were available for this ESP well.")
             pp2 = doc.add_paragraph()
             pp2.alignment = WD_ALIGN_PARAGRAPH.CENTER
             pp2.add_run().add_picture(pi["chart"], width=Cm(24))
