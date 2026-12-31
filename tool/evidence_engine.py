@@ -117,9 +117,15 @@ def build_evidence(results, chat, test_info, quality_rows, daily_conflicts, t0, 
 
     # Data quality flags are evidence, never shutdown events.
     for item in quality_rows or []:
-        add(item.get("well"), item.get("classification", "Data quality"),
+        issue = str(item.get("issue", ""))
+        classification = item.get("classification", "Data quality")
+        # Preserve a specific power-telemetry category when the channel-quality
+        # detector already identified missing electrical parameters.
+        if re.search(r"\bpower\b", issue, re.I) and re.search(r"unavailable|missing|not available", issue, re.I):
+            classification = "Power telemetry issue"
+        add(item.get("well"), classification,
             "ForeSite channel coverage / quality checks", "", "Medium",
-            item.get("impact", ""), item.get("issue", ""))
+            item.get("impact", ""), issue)
 
     # Daily-summary disagreements must be visible rather than silently overridden.
     for item in daily_conflicts or []:
