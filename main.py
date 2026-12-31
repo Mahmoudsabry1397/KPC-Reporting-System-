@@ -16,12 +16,13 @@ import pandas as pd
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
 from tool.config import load_rules, load_master, wkey, num  # noqa: E402
-from tool.readers import read_foresite, read_tests, read_chat, extract_daily_status_events  # noqa: E402
+from tool.readers import read_foresite, read_tests, read_chat  # noqa: E402
 from tool import analysis as an  # noqa: E402
 from tool import charts as ch  # noqa: E402
 from tool import pump as pp  # noqa: E402
 from tool import dyna as dy  # noqa: E402
 from tool.report import build_report  # noqa: E402
+from tool.daily_summary import apply_daily_events  # noqa: E402
 
 INPUT = os.path.join(BASE, "input")
 OUTPUT = os.path.join(BASE, "output")
@@ -34,6 +35,8 @@ def classify(fname):
     ext = os.path.splitext(fname)[1].lower()
     if ext == ".txt":
         return "chat"
+    if stem.startswith("DAILY__") and ext in (".xlsx", ".xlsm"):
+        return "daily"
     for tag, kind in (("ESP__", "ESP"), ("RRL__", "RRL"), ("NF__", "NF"), ("TEST__", "test")):
         if stem.startswith(tag) and ext in (".csv", ".xlsx", ".xlsm", ".xls"):
             return kind  # explicit prefix added by the web app
@@ -94,7 +97,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     os.makedirs(tmp, exist_ok=True)
     rules, overrides = load_rules(os.path.join(SETTINGS, "rules.xlsx"))
 
-    files = {"ESP": [], "RRL": [], "NF": [], "test": [], "chat": [], "dyna": [], "pdf": []}
+    files = {"ESP": [], "RRL": [], "NF": [], "test": [], "chat": [], "dyna": [], "pdf": [], "daily": []}
     for f in sorted(os.listdir(INPUT)):
         if f.startswith("~$") or f.startswith("_"):
             continue
@@ -141,12 +144,11 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         parsed = read_chat(chat_path)
         chat.extend(parsed)
         log(f"Weekly chat export: {os.path.basename(chat_path)} ({len(parsed)} messages)")
-    historical_paths = [os.path.join(DATA, "chat_history", n) for n in ("master.txt", "master.md")]
-    for historical_chat in historical_paths:
-        if os.path.exists(historical_chat):
-            parsed = read_chat(historical_chat)
-            chat.extend(parsed)
-            log(f"Stored historical chat archive ({os.path.basename(historical_chat)}): {len(parsed)} messages")
+    historical_chat = os.path.join(DATA, "chat_history", "master.txt")
+    if os.path.exists(historical_chat):
+        parsed = read_chat(historical_chat)
+        chat.extend(parsed)
+        log(f"Stored historical chat archive: {len(parsed)} messages")
     # De-duplicate overlapping exports (e.g. master archive + weekly extract).
     seen_chat = set()
     unique_chat = []
@@ -176,9 +178,14 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
             results.append(an.analyse_well(w, lift, wells[lift][w], t0, t1, rules, m, overrides))
             log(f"  {lift:3s} {w:16s} downtime {results[-1]['down_pct']:6.2f}%  ({results[-1]['mode']})")
 
+    daily_event_rows, daily_conflicts = [], []
+    if files["daily"]:
+        if len(files["daily"]) > 1:
+            log("More than one Daily Summary workbook supplied; using the first file only.")
+        daily_event_rows, daily_conflicts = apply_daily_events(files["daily"][0], results, t0, t1)
+        log(f"Daily Summary: applied {len(daily_event_rows)} merged downtime event(s); {len(daily_conflicts)} conflict(s) require review.")
+
     per_chat, chat_events = an.link_chat(chat, [r["well"] for r in results], t0, t1)
-    daily_status_events = extract_daily_status_events([m for m in chat if t0 <= m["ts"] < t1])
-    log(f"Daily surveillance status checkpoints extracted: {len(daily_status_events)} (used as status observations, not assumed 24-hour intervals)")
 
     # ---- dynamometer cards (optional screenshots, last uploaded one is reused)
     today = pd.Timestamp.today().normalize()
@@ -300,13 +307,13 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         k = r["key"]
         near = [m for m in per_chat.get(k, [])]
         for e in r["events"]:
-            note = ""
+            note = (e.get("evidence", "Daily Surveillance Summary stopped window") if e.get("source") == "Daily Surveillance Summary" else "")
             cands = sorted(near, key=lambda m: (not m["tag_wells"], m["ts"]))
             for m in cands:
                 first = (m["obs"][0] if m["obs"] else m["text"].split("\n")[0])
                 if first.lower().startswith("daily surveillance"):
                     continue
-                if e["start"] - pd.Timedelta(minutes=90) <= m["ts"] <= e["end"] + pd.Timedelta(minutes=90):
+                if not note and e["start"] - pd.Timedelta(minutes=90) <= m["ts"] <= e["end"] + pd.Timedelta(minutes=90):
                     note = professional_comment(first)[:180]
                     break
             ev_rows.append({"well": r["well"], "lift": r["lift"], "start": e["start"].strftime("%d-%b %H:%M"),
@@ -393,6 +400,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     ctx = {"title": str(rules["report_title"]), "period": period, "prepared_by": str(rules["prepared_by"]),
            "assets": ASSETS, "tmp": tmp, "rows": rows, "counts": counts, "charts": charts, "events": ev_rows,
            "recs": rec_rows, "exceptions": exc, "quality": quality_rows,
+           "daily_conflicts": daily_conflicts,
            "lift_summaries": {l: {"total": sum(1 for x in results if x["lift"] == l),
                                   "running": sum(1 for x in results if x["lift"] == l and x["state_end"] == "Running"),
                                   "stopped": sum(1 for x in results if x["lift"] == l and x["state_end"] == "Stopped"),
@@ -438,15 +446,14 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
                                for x in rows if x["dyna"]] + [{"Well": "(not matched)", "Dynacard files": u, "Status": "ignored"}
                                                               for u in dyna_unmatched])
     ch_ev = pd.DataFrame(chat_events)
-    daily_ev = pd.DataFrame(daily_status_events)
     with pd.ExcelWriter(out_xlsx, engine="openpyxl") as xw:
         summary.to_excel(xw, sheet_name="Downtime summary", index=False)
-        if not daily_ev.empty:
-            daily_ev.to_excel(xw, sheet_name="Daily status evidence", index=False)
         events.to_excel(xw, sheet_name="Downtime events", index=False)
         pd.DataFrame(test_info).to_excel(xw, sheet_name="Well test used", index=False)
         pd.DataFrame(cov).to_excel(xw, sheet_name="Data coverage", index=False)
         ch_ev.to_excel(xw, sheet_name="Event context", index=False)
+        pd.DataFrame(daily_event_rows).to_excel(xw, sheet_name="Daily Summary events", index=False)
+        pd.DataFrame(daily_conflicts).to_excel(xw, sheet_name="Daily Summary conflicts", index=False)
         pump_check.to_excel(xw, sheet_name="Pump data", index=False)
         dyna_check.to_excel(xw, sheet_name="Dynacards", index=False)
         for ws in xw.book.worksheets:

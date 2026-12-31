@@ -323,6 +323,13 @@ def build_report(ctx, out_path):
             _para(doc, f"{len(ctx['events']) - 80} more events are listed in the check file.", size=8, italic=True, color=GREY)
     else:
         _para(doc, "No downtime events were detected for the wells with Foresite data.")
+    conflicts = ctx.get("daily_conflicts", [])
+    if conflicts:
+        _heading(doc, "Daily Summary / ForeSite Reconciliation Required", 12)
+        _table(doc, ["Well", "Daily Summary Downtime", "ForeSite Downtime", "Review"],
+               [3.5, 3.5, 3.5, 15.0],
+               [[x["well"], f"{x['daily_pct']:.1f}%", (f"{x['foresite_pct']:.1f}%" if x.get("foresite_pct") is not None else "Not in export"), x["review"]] for x in conflicts],
+               size=8)
 
     # ---- Data quality and availability
     _heading(doc, "Data Quality & Parameter Availability", 16, page_break=True, space_before=0)

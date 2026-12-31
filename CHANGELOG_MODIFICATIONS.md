@@ -35,3 +35,12 @@ The downtime logic has been made more conservative to avoid false shutdowns from
 - Updated data-quality checks to flag sensor values that are zero / not updating during confirmed running intervals, unavailable surface pressure parameters, and unavailable or stale power telemetry during running intervals.
 
 Validation performed: Python syntax compilation passed; synthetic ESP vibration-fallback and electrical-primary cases each detected a 10-minute stopped interval correctly; cover image, production-history trend and sample Word report rendered successfully. Actual weekly exports and chat archives are still required to validate well-by-well results before operational use.
+
+## Daily Summary downtime integration — 31 Dec 2026
+
+- Added optional structured Daily Surveillance Summary workbook ingestion (`DAILY__*.xlsx`).
+- Merges adjacent / overlapping stopped windows by well into continuous downtime events.
+- Preserves daily-report From / To boundaries; does not infer unreported stop or restart timestamps.
+- Reads explicit reconciliation flags from `Weekly overview check`; flagged wells are not silently overridden and are shown in the Word report and Excel check file.
+- Adds `Daily Summary events` and `Daily Summary conflicts` tabs to the generated check workbook.
+- Missing telemetry remains a data-quality issue, not downtime evidence.
