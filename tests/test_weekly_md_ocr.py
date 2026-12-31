@@ -115,8 +115,7 @@ def test_daily_fleet_counts_mark_unlisted_wells_running(tmp_path):
     assert results[1]['uptime_h'] == 48
 
 
-
-def test_whatsapp_restart_then_stop_subtracts_running_interval_across_midnight(tmp_path):
+def test_whatsapp_restart_then_stop_subtracts_running_interval_across_midnight():
     from tool.daily_summary import _whatsapp_running_intervals, _subtract_running_intervals
     md = """## December 26, 2026
 
@@ -147,17 +146,18 @@ The well has restarted twice before being stopped again.
         "source": "Weekly MD", "evidence": "Stopped Wells daily list",
     }]
     down = _subtract_running_intervals(daily, runs)
-    assert sum((e["end"] - e["start"]).total_seconds() for e in down) == 23 * 3600 + 2 * 60
+    total = sum((e["end"] - e["start"]).total_seconds() for e in down)
+    assert total == 23 * 3600 + 2 * 60
 
 
-def test_daily_fleet_inference_does_not_require_foreSite_count_to_equal_tracked_count(tmp_path):
+def test_daily_fleet_inference_allows_partial_foreSite_well_list(tmp_path):
     from tool.daily_summary import apply_md_events
     md_path = tmp_path / "weekly.md"
     md_path.write_text(
-        "(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\\n"
-        "Total Wells Tracked: 31\\nRunning: 27\\nStopped: 3\\nMiscommunication: 1\\n"
-        "Stopped Wells (3):\\n- BERENICE-17, NU-17, MENES-31\\n"
-        "Miscommunication Wells (1):\\n* Lithum-1X\\n",
+        "(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\n"
+        "Total Wells Tracked: 31\nRunning: 27\nStopped: 3\nMiscommunication: 1\n"
+        "Stopped Wells (3):\n- BERENICE-17, NU-17, MENES-31\n"
+        "Miscommunication Wells (1):\n* LITHUM-01X\n",
         encoding="utf-8",
     )
     t0, t1 = pd.Timestamp("2026-12-21 06:00"), pd.Timestamp("2026-12-22 06:00")
@@ -168,5 +168,6 @@ def test_daily_fleet_inference_does_not_require_foreSite_count_to_equal_tracked_
          "down_h": 1, "down_pct": 4.1667, "calc_down_pct": 4.1667, "events": [], "notes": []},
     ]
     apply_md_events(str(md_path), results, t0, t1)
+    assert results[0]["down_pct"] == 100
     assert results[1]["down_pct"] == 0
     assert results[1]["uptime_h"] == 24
