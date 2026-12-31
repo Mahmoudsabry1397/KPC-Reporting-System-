@@ -142,14 +142,22 @@ def load_md_events(path, t0, t1, log_fn=None):
         if log_fn:
             log_fn(f'OCR {os.path.basename(img)}: {len(found)} explicit shutdown event row(s) detected.')
 
-    # A detailed Shutdown Events row is more precise than a daily stopped-well
-    # status list. Never let a 24-hour status fallback inflate an explicit event
-    # for the same well. The daily list remains available as evidence for wells
-    # for which no explicit event row could be read.
-    explicit_keys = {e['key'] for e in explicit_events}
-    fallback_events = [e for e in status_events if e['key'] not in explicit_keys]
-    if log_fn and explicit_keys:
-        log_fn(f'Explicit shutdown rows take precedence over daily status fallback for {len(explicit_keys)} well(s).')
+    # Explicit OCR rows supersede the daily status fallback only for the
+    # particular 6AM-to-6AM report window they belong to. The previous
+    # well-level exclusion discarded every other day's status for that well,
+    # which could turn a full-week shutdown into only 89% downtime.
+    def same_daily_window(status, explicit):
+        a = pd.Timestamp(status['start'])
+        b = pd.Timestamp(status['end'])
+        # Daily report windows are 06:00 to 06:00; anchor to the status window.
+        return (explicit['start'] < b and explicit['end'] > a)
+    fallback_events = [
+        e for e in status_events
+        if not any(x['key'] == e['key'] and same_daily_window(e, x)
+                   for x in explicit_events)
+    ]
+    if log_fn and explicit_events:
+        log_fn(f'Explicit shutdown rows superseded daily status fallback only in overlapping daily window(s); retained non-overlapping daily status evidence.')
 
     clean = []
     for e in explicit_events + fallback_events:
@@ -169,7 +177,54 @@ def load_md_events(path, t0, t1, log_fn=None):
 
 def apply_md_events(path, results, t0, t1, log_fn=None):
     events=load_md_events(path,t0,t1,log_fn)
-    return _apply_events(events,results,t0,t1)
+    applied, conflicts = _apply_events(events,results,t0,t1)
+
+    # When a daily summary gives a complete, internally consistent fleet count
+    # (tracked = running + stopped + miscommunication), the known well list can
+    # resolve wells not individually named under Stopped/Miscommunication as
+    # running. Apply this only when the tracked count matches the supplied
+    # master well set and the well is running in EVERY daily report in-window.
+    content = Path(path).read_text(encoding='utf-8', errors='ignore')
+    blocks = list(re.finditer(r'\(('+DATE+r'\s+'+TIME+r')\)\s*to\s*\(('+DATE+r'\s+'+TIME+r')\)', content, re.I))
+    if blocks and len(results) > 0:
+        running_windows = {r['key']: [] for r in results}
+        valid_windows = 0
+        for i, bm in enumerate(blocks):
+            a, b = _dt(bm.group(1)), _dt(bm.group(2))
+            if a is None or b is None or b <= a or b <= t0 or a >= t1:
+                continue
+            block = content[bm.end():blocks[i+1].start() if i+1 < len(blocks) else len(content)]
+            def count(label):
+                m = re.search(rf'^{label}\s*:\s*(\d+)', block, re.I | re.M)
+                return int(m.group(1)) if m else None
+            tracked, running, stopped, comm = (count('Total Wells Tracked'), count('Running'), count('Stopped'), count('Miscommunication'))
+            if None in (tracked, running, stopped, comm) or tracked != len(results) or tracked != running + stopped + comm:
+                continue
+            sm = re.search(r'Stopped\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:Miscommunication\s+Wells|$)', block, re.I | re.S)
+            mm = re.search(r'Miscommunication\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:$)', block, re.I | re.S)
+            def names(m):
+                if not m: return set()
+                return {wkey(x.strip(' -*•\t')) for line in m.group(1).splitlines() for x in re.split(r',|;|\band\b', line, flags=re.I) if x.strip(' -*•\t')}
+            nonrunning = names(sm) | names(mm)
+            valid_windows += 1
+            for r in results:
+                if r['key'] not in nonrunning:
+                    running_windows[r['key']].append((max(a,t0), min(b,t1)))
+        explicit_by_key = {}
+        for e in events:
+            if e.get('event_type') == 'explicit_shutdown':
+                explicit_by_key.setdefault(e['key'], []).append(e)
+        for r in results:
+            wins = running_windows.get(r['key'], [])
+            coverage = sum(max(0, (b-a).total_seconds()) for a,b in wins)
+            expected = (t1-t0).total_seconds()
+            if valid_windows and coverage >= expected - 60 and not explicit_by_key.get(r['key']):
+                r['down_min'] = 0.0; r['down_h'] = 0.0; r['down_pct'] = 0.0; r['calc_down_pct'] = 0.0
+                r['events'] = []; r['down_mask'] = pd.Series(False, index=pd.date_range(t0,t1,freq='min',inclusive='left'))
+                r['state_end'] = 'Running'; r['unknown_h'] = 0.0; r['uptime_h'] = expected/3600
+                r['mode'] = 'Daily Summary fleet-status inference (running all reporting days)'
+                r['notes'] = list(r.get('notes', [])) + ['Daily Summary fleet counts reconcile; well was not listed as stopped or in miscommunication in every daily window. ForeSite-only short stop flags were overridden.']
+    return applied, conflicts
 
 def _apply_events(events, results, t0, t1):
     by_key = {}

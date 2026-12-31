@@ -44,3 +44,8 @@ Validation performed: Python syntax compilation passed; synthetic ESP vibration-
 - Reads explicit reconciliation flags from `Weekly overview check`; flagged wells are not silently overridden and are shown in the Word report and Excel check file.
 - Adds `Daily Summary events` and `Daily Summary conflicts` tabs to the generated check workbook.
 - Missing telemetry remains a data-quality issue, not downtime evidence.
+
+## Downtime reconciliation fix (31-Dec-2026)
+- Fixed a well-level precedence bug: an OCR Shutdown Events row no longer removes all daily stopped-status evidence for that well across the entire week. It supersedes the fallback only in the overlapping 6AM-to-6AM daily window.
+- Added a guarded fleet-count inference: when Total Wells Tracked equals the supplied well master count and Running + Stopped + Miscommunication reconciles exactly, wells absent from the stopped and miscommunication lists in every daily window are treated as running. This prevents short ForeSite zero/stale-signal artefacts from assigning downtime to wells reported as running throughout the week.
+- Added regression coverage for both cases.

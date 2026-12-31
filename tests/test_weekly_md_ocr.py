@@ -72,3 +72,44 @@ def test_apply_events_keeps_original_end_state_when_shutdown_ended_earlier():
     _apply_events(events, results, t0, t1)
     assert results[0]['down_h'] == 1.5
     assert results[0]['state_end'] == 'Unknown'
+
+
+def test_explicit_shutdown_does_not_discard_other_daily_stopped_windows(tmp_path, monkeypatch):
+    import tool.daily_summary as ds
+    img_path = tmp_path / 'daily.png'
+    Image.new('RGB', (100, 100), 'white').save(img_path)
+    md_path = tmp_path / 'weekly.md'
+    md_path.write_text(
+        '(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\nStopped Wells (1): MENES-31\nMiscommunication Wells (0): None\n'
+        '(22-Dec-2026 6 AM) to (23-Dec-2026 6 AM)\nStopped Wells (1): MENES-31\nMiscommunication Wells (0): None\n'
+        f'![Daily Summary]({img_path.name})', encoding='utf-8')
+    monkeypatch.setattr(ds, '_ocr_lines', lambda _: [
+        'Shutdown Events', 'Well From To',
+        'MENES-31 22-Dec-2026 10:00 AM 22-Dec-2026 12:00 PM'])
+    events = ds.load_md_events(str(md_path), pd.Timestamp('2026-12-21 06:00'), pd.Timestamp('2026-12-23 06:00'))
+    # Day 1 remains a full 24-hour stopped status; day 2 uses the explicit 2-hour event.
+    assert len(events) == 2
+    assert events[0]['start'] == pd.Timestamp('2026-12-21 06:00')
+    assert events[0]['end'] == pd.Timestamp('2026-12-22 06:00')
+    assert events[1]['start'] == pd.Timestamp('2026-12-22 10:00')
+    assert events[1]['end'] == pd.Timestamp('2026-12-22 12:00')
+
+
+def test_daily_fleet_counts_mark_unlisted_wells_running(tmp_path):
+    from tool.daily_summary import apply_md_events
+    md_path = tmp_path / 'weekly.md'
+    md_path.write_text(
+        '(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\n'
+        'Total Wells Tracked: 2\nRunning: 1\nStopped: 1\nMiscommunication: 0\n'
+        'Stopped Wells (1): MENES-31\nMiscommunication Wells (0): None\n'
+        '(22-Dec-2026 6 AM) to (23-Dec-2026 6 AM)\n'
+        'Total Wells Tracked: 2\nRunning: 1\nStopped: 1\nMiscommunication: 0\n'
+        'Stopped Wells (1): MENES-31\nMiscommunication Wells (0): None\n', encoding='utf-8')
+    t0, t1 = pd.Timestamp('2026-12-21 06:00'), pd.Timestamp('2026-12-23 06:00')
+    results = [
+        {'well':'MENES-31','key':'MENES31','state_end':'Unknown','down_min':0,'down_h':0,'down_pct':0,'calc_down_pct':0,'events':[],'notes':[]},
+        {'well':'NU-16','key':'NU16','state_end':'Unknown','down_min':60,'down_h':1,'down_pct':2.083,'calc_down_pct':2.083,'events':[],'notes':[]},
+    ]
+    apply_md_events(str(md_path), results, t0, t1)
+    assert results[1]['down_pct'] == 0
+    assert results[1]['uptime_h'] == 48
