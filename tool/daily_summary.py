@@ -202,14 +202,19 @@ def apply_md_events(path, results, t0, t1, log_fn=None):
                 m = re.search(rf'^{label}\s*:\s*(\d+)', block, re.I | re.M)
                 return int(m.group(1)) if m else None
             tracked, running, stopped, comm = (count('Total Wells Tracked'), count('Running'), count('Stopped'), count('Miscommunication'))
-            if None in (tracked, running, stopped, comm) or tracked != len(results) or tracked != running + stopped + comm:
+            if None in (tracked, running, stopped, comm) or tracked != running + stopped + comm:
                 continue
             sm = re.search(r'Stopped\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:Miscommunication\s+Wells|$)', block, re.I | re.S)
             mm = re.search(r'Miscommunication\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:$)', block, re.I | re.S)
             def names(m):
                 if not m: return set()
                 return {wkey(x.strip(' -*•\t')) for line in m.group(1).splitlines() for x in re.split(r',|;|\band\b', line, flags=re.I) if x.strip(' -*•\t')}
-            nonrunning = names(sm) | names(mm)
+            stopped_names, comm_names = names(sm), names(mm)
+            # The lists must account for their declared counts before they can
+            # be used to infer that an unlisted ForeSite well was running.
+            if len(stopped_names) != stopped or len(comm_names) != comm:
+                continue
+            nonrunning = stopped_names | comm_names
             valid_windows += 1
             for r in results:
                 if r['key'] not in nonrunning:
