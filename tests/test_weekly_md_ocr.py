@@ -193,7 +193,7 @@ def test_daily_status_does_not_overwrite_foresite_when_whatsapp_proves_interrupt
         "Miscommunication Wells (1): LITHUM-01X\\n",
         encoding="utf-8",
     )
-    t0, t1 = pd.Timestamp("2026-12-26 06:00"), pd.Timestamp("2026-12-27 06:00")
+    t0, t1 = pd.Timestamp("2026-12-21 06:00"), pd.Timestamp("2026-12-28 06:00")
     results = [{
         "well": "BERENICE-17", "key": "BERENICE17", "state_end": "Stopped",
         "down_min": 164.64 * 60, "down_h": 164.64, "down_pct": 98.0,
