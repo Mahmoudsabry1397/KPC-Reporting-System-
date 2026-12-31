@@ -212,9 +212,9 @@ def test_partial_daily_stopped_status_does_not_replace_weekly_foresite_downtime(
     from tool.daily_summary import apply_md_events
     md_path = tmp_path / "weekly.md"
     md_path.write_text(
-        "(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\\n"
-        "Total Wells Tracked: 3\\nRunning: 2\\nStopped: 1\\nMiscommunication: 0\\n"
-        "Stopped Wells (1): PTAH-29ST\\nMiscommunication Wells (0): None\\n",
+        "(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\n"
+        "Total Wells Tracked: 3\nRunning: 2\nStopped: 1\nMiscommunication: 0\n"
+        "Stopped Wells (1): PTAH-29ST\nMiscommunication Wells (0): None\n",
         encoding="utf-8",
     )
     t0, t1 = pd.Timestamp("2026-12-21 06:00"), pd.Timestamp("2026-12-28 06:00")
