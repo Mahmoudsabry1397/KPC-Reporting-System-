@@ -258,3 +258,37 @@ The well has restarted twice before being stopped again.
     assert runs[0]["start"] == pd.Timestamp("2026-12-26 23:47")
     assert runs[0]["end"] == pd.Timestamp("2026-12-27 00:45")
     assert (runs[0]["end"] - runs[0]["start"]).total_seconds() == 58 * 60
+
+
+def test_daily_summary_reasons_and_whatsapp_messages_do_not_break_fleet_reconciliation(tmp_path):
+    from tool.daily_summary import apply_md_events
+
+    md_path = tmp_path / "weekly.md"
+    md_path.write_text(
+        "(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\\n"
+        "Total Wells Tracked: 31\\nRunning: 27\\nStopped: 3\\nMiscommunication: 1\\n"
+        "Stopped Wells (3):\\n- BERENICE-17, NU-17, MENES-31\\n"
+        "Miscommunication Wells (1):\\n* Lithum-1X\\n"
+        "[12/22/26, 10:08:49 AM] You: follow-up message mentioning NU-16\\n"
+        "(22-Dec-2026 6 AM) to (23-Dec-2026 6 AM)\\n"
+        "Total Wells Tracked: 31\\nRunning: 27\\nStopped: 3\\nMiscommunication: 1\\n"
+        "Stopped Wells (3):\\n- BERENICE-17, NU-17 (Waiting for commissioning), MENES-31 (Intermittent well)\\n"
+        "Miscommunication Wells (1):\\n* Lithum-1X\\n"
+        "[12/23/26, 10:08:49 AM] You: another follow-up mentioning BERENICE-22\\n",
+        encoding="utf-8",
+    )
+    t0, t1 = pd.Timestamp("2026-12-21 06:00"), pd.Timestamp("2026-12-23 06:00")
+    results = [
+        {"well": "MENES-31", "key": "MENES31", "state_end": "Unknown", "down_min": 0,
+         "down_h": 0, "down_pct": 0, "calc_down_pct": 0, "events": [], "notes": []},
+        {"well": "NU-17", "key": "NU17", "state_end": "Unknown", "down_min": 0,
+         "down_h": 0, "down_pct": 0, "calc_down_pct": 0, "events": [], "notes": []},
+        {"well": "NU-16", "key": "NU16", "state_end": "Unknown", "down_min": 60,
+         "down_h": 1, "down_pct": 2.0833, "calc_down_pct": 2.0833, "events": [], "notes": []},
+    ]
+    apply_md_events(str(md_path), results, t0, t1)
+    by_well = {r["well"]: r for r in results}
+    assert by_well["MENES-31"]["down_pct"] == 100
+    assert by_well["NU-17"]["down_pct"] == 100
+    assert by_well["NU-16"]["down_pct"] == 0
+    assert by_well["NU-16"]["uptime_h"] == 48
