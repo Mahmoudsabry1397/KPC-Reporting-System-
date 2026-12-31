@@ -84,9 +84,9 @@ esp_files = st.file_uploader("ESP data from Foresite (Excel or CSV; every sheet 
 rrl_files = st.file_uploader("RRL data from Foresite (Excel or CSV)", accept_multiple_files=True, type=XL, key="rrl")
 nf_files = st.file_uploader("NF data from Foresite (Excel or CSV)", accept_multiple_files=True, type=XL, key="nf")
 test_file = st.file_uploader("Well test sheet (Excel)", type=["xlsx", "xlsm"], key="test")
-st.caption("Keep the complete WhatsApp archive separate from the weekly extract. Both TXT and Markdown exports are supported. The archive is stored as a reusable historical reference when team storage is enabled.")
-history_chat_file = st.file_uploader("Complete WhatsApp message archive - upload once (.txt or .md)", type=["txt", "md"], key="chat_history")
-chat_files = st.file_uploader("Weekly WhatsApp message extract(s) (.txt or .md)", accept_multiple_files=True, type=["txt", "md"], key="chat_weekly")
+st.caption("Upload the complete historical WhatsApp export once. It is retained in team storage when GitHub team storage is enabled. Then upload the current week's extracted chat each reporting cycle.")
+history_chat_file = st.file_uploader("Historical WhatsApp chat archive - upload once (.txt or .md)", type=["txt", "md"], key="chat_history")
+chat_files = st.file_uploader("Weekly WhatsApp chat export(s) (.txt or .md)", accept_multiple_files=True, type=["txt", "md"], key="chat_weekly")
 weekly = [(f, "ESP__") for f in (esp_files or [])] + [(f, "RRL__") for f in (rrl_files or [])] + \
          [(f, "NF__") for f in (nf_files or [])] + ([(test_file, "TEST__")] if test_file else []) + \
          [(f, "WEEKLY_CHAT__") for f in (chat_files or [])]
@@ -131,14 +131,12 @@ if st.button("Generate report", type="primary", disabled=not have_data):
                     shutil.copytree(os.path.join(BASE, "data"), data, dirs_exist_ok=True)
                 before = store.snapshot(data)
                 if history_chat_file is not None:
-                    history_dir = os.path.join(data, "chat_history")
-                    os.makedirs(history_dir, exist_ok=True)
-                    # Canonical storage name avoids duplicate TXT/MD archives in team storage.
-                    # The parser detects Markdown structure from content, not filename.
-                    history_path = os.path.join(history_dir, "master.txt")
+                    history_ext = os.path.splitext(history_chat_file.name)[1].lower() or ".txt"
+                    history_path = os.path.join(data, "chat_history", "master" + history_ext)
+                    os.makedirs(os.path.dirname(history_path), exist_ok=True)
                     with open(history_path, "wb") as fh:
                         fh.write(history_chat_file.getbuffer())
-                    logs.append("Complete WhatsApp archive uploaded and saved for this run (" + os.path.splitext(history_chat_file.name)[1].lower() + ").")
+                    logs.append("Historical WhatsApp archive uploaded and saved for this run.")
                 for f, prefix in weekly + [(x, "") for x in list(pdfs or []) + list(dynas or [])]:
                     with open(os.path.join(inp, prefix + os.path.basename(f.name)), "wb") as fh:
                         fh.write(f.getbuffer())

@@ -16,7 +16,7 @@ import pandas as pd
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
 from tool.config import load_rules, load_master, wkey, num  # noqa: E402
-from tool.readers import read_foresite, read_tests, read_chat  # noqa: E402
+from tool.readers import read_foresite, read_tests, read_chat, extract_daily_status_events  # noqa: E402
 from tool import analysis as an  # noqa: E402
 from tool import charts as ch  # noqa: E402
 from tool import pump as pp  # noqa: E402
@@ -32,7 +32,7 @@ ASSETS = os.path.join(SETTINGS, "assets")
 def classify(fname):
     stem = os.path.splitext(fname)[0].upper()
     ext = os.path.splitext(fname)[1].lower()
-    if ext in (".txt", ".md"):
+    if ext == ".txt":
         return "chat"
     for tag, kind in (("ESP__", "ESP"), ("RRL__", "RRL"), ("NF__", "NF"), ("TEST__", "test")):
         if stem.startswith(tag) and ext in (".csv", ".xlsx", ".xlsm", ".xls"):
@@ -141,13 +141,12 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         parsed = read_chat(chat_path)
         chat.extend(parsed)
         log(f"Weekly chat export: {os.path.basename(chat_path)} ({len(parsed)} messages)")
-    history_dir = os.path.join(DATA, "chat_history")
-    historical_files = [os.path.join(history_dir, n) for n in os.listdir(history_dir)
-                        if n.lower().endswith((".txt", ".md"))] if os.path.isdir(history_dir) else []
-    for historical_chat in sorted(historical_files):
-        parsed = read_chat(historical_chat)
-        chat.extend(parsed)
-        log(f"Stored historical chat archive ({os.path.basename(historical_chat)}): {len(parsed)} messages")
+    historical_paths = [os.path.join(DATA, "chat_history", n) for n in ("master.txt", "master.md")]
+    for historical_chat in historical_paths:
+        if os.path.exists(historical_chat):
+            parsed = read_chat(historical_chat)
+            chat.extend(parsed)
+            log(f"Stored historical chat archive ({os.path.basename(historical_chat)}): {len(parsed)} messages")
     # De-duplicate overlapping exports (e.g. master archive + weekly extract).
     seen_chat = set()
     unique_chat = []
@@ -178,6 +177,8 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
             log(f"  {lift:3s} {w:16s} downtime {results[-1]['down_pct']:6.2f}%  ({results[-1]['mode']})")
 
     per_chat, chat_events = an.link_chat(chat, [r["well"] for r in results], t0, t1)
+    daily_status_events = extract_daily_status_events([m for m in chat if t0 <= m["ts"] < t1])
+    log(f"Daily surveillance status checkpoints extracted: {len(daily_status_events)} (used as status observations, not assumed 24-hour intervals)")
 
     # ---- dynamometer cards (optional screenshots, last uploaded one is reused)
     today = pd.Timestamp.today().normalize()
@@ -437,8 +438,11 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
                                for x in rows if x["dyna"]] + [{"Well": "(not matched)", "Dynacard files": u, "Status": "ignored"}
                                                               for u in dyna_unmatched])
     ch_ev = pd.DataFrame(chat_events)
+    daily_ev = pd.DataFrame(daily_status_events)
     with pd.ExcelWriter(out_xlsx, engine="openpyxl") as xw:
         summary.to_excel(xw, sheet_name="Downtime summary", index=False)
+        if not daily_ev.empty:
+            daily_ev.to_excel(xw, sheet_name="Daily status evidence", index=False)
         events.to_excel(xw, sheet_name="Downtime events", index=False)
         pd.DataFrame(test_info).to_excel(xw, sheet_name="Well test used", index=False)
         pd.DataFrame(cov).to_excel(xw, sheet_name="Data coverage", index=False)

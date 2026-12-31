@@ -156,6 +156,9 @@ def read_tests(path):
 
 # ---------------------------------------------------------------- chat
 _HDR = re.compile(r"^\[(\d{1,2}/\d{1,2}/\d{2,4}), (\d{1,2}:\d{2}(?::\d{2})?\s?[AP]M)\] ([^:\n]+?): ?(.*)$")
+_MD_DATE = re.compile(r"^#{1,4}\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})\s*$")
+_MD_MSG = re.compile(r"^\[(\d{1,2}:\d{2}(?:\s?[AP]M)?)\]\s+\*\*(.+?)\*\*:\s*(.*)$", re.I)
+_MD_MSG_ALT = re.compile(r"^\[(\d{1,2}:\d{2}(?:\s?[AP]M)?)\]\s+([^:]{1,80}):\s*(.*)$", re.I)
 _TAG = re.compile(r"^\s*(.+?)\s*\|\s*([A-Za-z\.]+)\b(.*)$")
 
 
@@ -169,77 +172,83 @@ def _ts(d, t):
     return pd.NaT
 
 
+def _finish_chat_message(m, out):
+    if not m or pd.isna(m.get("ts")):
+        return
+    lines = [re.sub(r"<(image|document|video|audio|sticker) omitted>", "", l).strip() for l in m["lines"]]
+    lines = [l for l in lines if l]
+    if not lines:
+        return
+    tag_wells, lift, body = [], "", lines
+    mt = _TAG.match(lines[0].lstrip(">*_ `"))
+    if mt and len(mt.group(1)) < 80 and mt.group(2).upper().replace(".", "") in ("ESP", "RRL", "SRP", "NF"):
+        tag_wells = [w.strip(" *_`>") for w in re.split(r"&|,|\band\b", mt.group(1)) if w.strip()]
+        lift = mt.group(2).upper().replace(".", "")
+        body = lines[1:]
+    obs, recs, in_rec = [], [], False
+    for line in body:
+        clean = line.lstrip(">*_-•· `").strip()
+        if re.match(r"^recommend", clean, re.I):
+            in_rec = True
+            rest = clean.split(":", 1)[1].strip() if ":" in clean else ""
+            if rest: recs.append(rest)
+            continue
+        (recs if in_rec else obs).append(clean)
+    out.append({"ts": m["ts"], "sender": m["sender"], "text": "\n".join(lines),
+                "tag_wells": tag_wells, "lift": lift, "obs": obs, "recs": recs})
+
+
 def read_chat(path):
-    """Read WhatsApp TXT exports and Markdown chat extracts.
-
-    Supports standard WhatsApp [MM/DD/YY, time] Sender: message exports and
-    Markdown exports with date headings (## December 21, 2026) followed by
-    [1:39 AM] **Sender:** message blocks. Message timestamps are retained for
-    engineering context only; downtime intervals must come from daily reports.
-    """
-    txt = open(path, encoding="utf-8", errors="ignore").read().replace("\u202f", " ").replace("\u200e", "")
-    msgs, cur, current_day = [], None, None
-    md_header = re.compile(r"^\s*\[(\d{1,2}:\d{2}(?::\d{2})?\s*[AP]M)\]\s*(?:\*\*|__)(.*?)(?:\*\*|__)\s*:?[ \t]*(.*)$", re.I)
-    date_heading = re.compile(r"^\s*#{1,6}\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})\s*$")
+    """Read WhatsApp TXT exports and Markdown exports with date headings and [time] **sender:** lines."""
+    txt = open(path, encoding="utf-8-sig", errors="ignore").read().replace("\u202f", " ").replace("\u200e", "")
+    out, cur, current_date = [], None, None
+    is_md = str(path).lower().endswith(".md") or bool(_MD_DATE.search(txt))
     for line in txt.splitlines():
-        dh = date_heading.match(line)
-        if dh:
-            if cur:
-                msgs.append(cur); cur = None
-            current_day = pd.to_datetime(dh.group(1), errors="coerce")
-            continue
-        m = _HDR.match(line)
-        if m:
-            if cur:
-                msgs.append(cur)
-            cur = {"ts": _ts(m.group(1), m.group(2)), "sender": m.group(3).strip(), "lines": [m.group(4)]}
-            continue
-        mm = md_header.match(line)
-        if mm and current_day is not None and not pd.isna(current_day):
-            if cur:
-                msgs.append(cur)
-            tm = mm.group(1).strip()
-            ts = pd.to_datetime(f"{current_day.strftime('%Y-%m-%d')} {tm}", errors="coerce")
-            sender = re.sub(r"\s+", " ", mm.group(2)).strip().rstrip(":")
-            first = mm.group(3).strip()
-            cur = {"ts": ts, "sender": sender, "lines": [first] if first else []}
-            continue
-        if re.match(r"^\[\d{1,2}/\d{1,2}/\d{2,4}, ", line):
-            continue  # WhatsApp system notification
-        if cur is not None:
-            # Markdown quote markers are presentation, not message content.
-            cur["lines"].append(re.sub(r"^\s*>\s?", "", line))
-    if cur:
-        msgs.append(cur)
-
-    out = []
-    for m in msgs:
-        if pd.isna(m["ts"]):
-            continue
-        lines = [re.sub(r"<(image|document|video|audio|sticker) omitted>", "", l).strip()
-                 for l in m["lines"]]
-        lines = [re.sub(r"^_+|_+$", "", l).strip() for l in lines if l.strip()]
-        if not lines:
-            continue
-        tag_wells, lift, body = [], "", lines
-        mt = _TAG.match(lines[0])
-        if mt and len(mt.group(1)) < 80 and mt.group(2).upper().replace(".", "") in ("ESP", "RRL", "SRP", "NF"):
-            tag_wells = [w.strip() for w in re.split(r"&|,|\band\b", mt.group(1)) if w.strip()]
-            lift = mt.group(2).upper().replace(".", "")
-            body = lines[1:]
-        obs, recs, in_rec = [], [], False
-        for l in body:
-            clean = l.lstrip("*-•· ").strip()
-            if not clean:
+        if is_md:
+            dm = _MD_DATE.match(line.strip())
+            if dm:
+                if cur: _finish_chat_message(cur, out); cur = None
+                current_date = pd.to_datetime(dm.group(1), format="%B %d, %Y", errors="coerce")
                 continue
-            if re.match(r"^recommend", clean, re.I):
-                in_rec = True
-                rest = clean.split(":", 1)[1].strip() if ":" in clean else ""
-                if rest:
-                    recs.append(rest)
+            mm = _MD_MSG.match(line) or _MD_MSG_ALT.match(line)
+            if mm and not pd.isna(current_date):
+                if cur: _finish_chat_message(cur, out)
+                tm = mm.group(1).strip().upper()
+                if re.fullmatch(r"\d{1,2}:\d{2}", tm):
+                    tm += " AM"  # exports without AM/PM are treated as morning, matching the source export convention
+                ts = pd.to_datetime(current_date.strftime("%m/%d/%Y") + " " + tm, format="%m/%d/%Y %I:%M %p", errors="coerce")
+                cur = {"ts": ts, "sender": re.sub(r"[*_]", "", mm.group(2)).strip(), "lines": [mm.group(3)]}
+            elif cur is not None:
+                cur["lines"].append(line)
+        else:
+            m = _HDR.match(line)
+            if m:
+                if cur: _finish_chat_message(cur, out)
+                cur = {"ts": _ts(m.group(1), m.group(2)), "sender": m.group(3).strip(), "lines": [m.group(4)]}
+            elif re.match(r"^\[\d{1,2}/\d{1,2}/\d{2,4}, ", line):
                 continue
-            (recs if in_rec else obs).append(clean)
-        out.append({"ts": m["ts"], "sender": m["sender"], "text": "\n".join(lines),
-                    "tag_wells": tag_wells, "lift": lift, "obs": obs, "recs": recs})
+            elif cur is not None:
+                cur["lines"].append(line)
+    if cur: _finish_chat_message(cur, out)
     return out
+
+
+def extract_daily_status_events(messages):
+    """Extract daily surveillance summary checkpoints; these are observations, not full-day intervals."""
+    events = []
+    for m in messages:
+        text = m.get("text", "")
+        if "Daily Surveillance Summary" not in text:
+            continue
+        period = re.search(r"\(([^)]+)\)\s*to\s*\(([^)]+)\)", text, re.I)
+        stopped = re.search(r"Stopped Wells\s*\(\d+\)\s*:\s*(.*?)(?:\n[-=]{3,}|Miscommunication Wells|$)", text, re.I | re.S)
+        running = re.search(r"Running\s*:\s*(\d+)", text, re.I)
+        stopped_names = []
+        if stopped:
+            stopped_names = [x.strip(" -*\t\r\n") for x in re.split(r",|\n", stopped.group(1)) if x.strip(" -*\t\r\n")]
+        events.append({"Timestamp": m["ts"], "Period": (period.group(1) + " to " + period.group(2)) if period else "",
+                       "Running count": int(running.group(1)) if running else None,
+                       "Stopped wells": ", ".join(stopped_names),
+                       "Evidence type": "Daily status checkpoint (not a continuous shutdown interval)"})
+    return events
 
