@@ -171,3 +171,38 @@ def test_daily_fleet_inference_allows_partial_foreSite_well_list(tmp_path):
     assert results[0]["down_pct"] == 100
     assert results[1]["down_pct"] == 0
     assert results[1]["uptime_h"] == 24
+
+
+def test_daily_status_does_not_overwrite_foresite_when_whatsapp_proves_interruption(tmp_path):
+    from tool.daily_summary import apply_md_events
+    md_path = tmp_path / "weekly.md"
+    md_path.write_text(
+        "## December 26, 2026\\n"
+        "[10:54 PM] **You:** BERENICE-17 | ESP\\n"
+        "The well has restarted twice before being stopped again.\\n"
+        "[11:47 PM] **You:**\\n"
+        "> _The well has restarted twice before being stopped again._\\n"
+        "* The well has restarted again.\\n"
+        "## December 27, 2026\\n"
+        "[12:45 AM] **You:**\\n"
+        "> _The well has restarted again._\\n"
+        "* The well stopped again.\\n"
+        "(26-Dec-2026 6 AM) to (27-Dec-2026 6 AM)\\n"
+        "Total Wells Tracked: 31\\nRunning: 27\\nStopped: 3\\nMiscommunication: 1\\n"
+        "Stopped Wells (3): BERENICE-17, NU-17, MENES-31\\n"
+        "Miscommunication Wells (1): LITHUM-01X\\n",
+        encoding="utf-8",
+    )
+    t0, t1 = pd.Timestamp("2026-12-26 06:00"), pd.Timestamp("2026-12-27 06:00")
+    results = [{
+        "well": "BERENICE-17", "key": "BERENICE17", "state_end": "Stopped",
+        "down_min": 164.64 * 60, "down_h": 164.64, "down_pct": 98.0,
+        "calc_down_pct": 98.0, "uptime_h": 3.36, "unknown_h": 0.0,
+        "events": [], "notes": [], "mode": "ForeSite",
+    }]
+    applied, conflicts = apply_md_events(str(md_path), results, t0, t1)
+    assert applied == []
+    assert results[0]["down_pct"] == 98.0
+    assert results[0]["down_h"] == 164.64
+    assert any(c["well"] == "BERENICE-17" and "ForeSite-calculated downtime was retained" in c["review"]
+               for c in conflicts)
