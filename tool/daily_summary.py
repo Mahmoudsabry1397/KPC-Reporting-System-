@@ -401,7 +401,7 @@ def apply_md_events(path, results, t0, t1, log_fn=None):
                 m = re.search(rf'^{label}\s*:\s*(\d+)', block, re.I | re.M)
                 return int(m.group(1)) if m else None
             tracked, running, stopped, comm = (count('Total Wells Tracked'), count('Running'), count('Stopped'), count('Miscommunication'))
-            if None in (tracked, running, stopped, comm) or tracked != len(results) or tracked != running + stopped + comm:
+            if None in (tracked, running, stopped, comm) or tracked != running + stopped + comm:
                 continue
             sm = re.search(r'Stopped\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:Miscommunication\s+Wells|$)', block, re.I | re.S)
             mm = re.search(r'Miscommunication\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:$)', block, re.I | re.S)
