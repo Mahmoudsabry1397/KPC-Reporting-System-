@@ -206,3 +206,27 @@ def test_daily_status_does_not_overwrite_foresite_when_whatsapp_proves_interrupt
     assert results[0]["down_h"] == 164.64
     assert any(c["well"] == "BERENICE-17" and "ForeSite-calculated downtime was retained" in c["review"]
                for c in conflicts)
+
+
+def test_partial_daily_stopped_status_does_not_replace_weekly_foresite_downtime(tmp_path):
+    from tool.daily_summary import apply_md_events
+    md_path = tmp_path / "weekly.md"
+    md_path.write_text(
+        "(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\\n"
+        "Total Wells Tracked: 3\\nRunning: 2\\nStopped: 1\\nMiscommunication: 0\\n"
+        "Stopped Wells (1): PTAH-29ST\\nMiscommunication Wells (0): None\\n",
+        encoding="utf-8",
+    )
+    t0, t1 = pd.Timestamp("2026-12-21 06:00"), pd.Timestamp("2026-12-28 06:00")
+    results = [{
+        "well": "PTAH-29ST", "key": "PTAH29ST", "state_end": "Running",
+        "down_min": 3.36 * 60, "down_h": 3.36, "down_pct": 2.0,
+        "calc_down_pct": 2.0, "uptime_h": 164.64, "unknown_h": 0.0,
+        "events": [], "notes": [], "mode": "ForeSite",
+    }]
+    applied, conflicts = apply_md_events(str(md_path), results, t0, t1)
+    assert applied == []
+    assert results[0]["down_pct"] == 2.0
+    assert results[0]["down_h"] == 3.36
+    assert any(c["well"] == "PTAH-29ST" and "ForeSite-calculated downtime was retained" in c["review"]
+               for c in conflicts)
