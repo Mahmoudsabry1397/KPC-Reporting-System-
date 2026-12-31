@@ -35,3 +35,12 @@ The downtime logic has been made more conservative to avoid false shutdowns from
 - Updated data-quality checks to flag sensor values that are zero / not updating during confirmed running intervals, unavailable surface pressure parameters, and unavailable or stale power telemetry during running intervals.
 
 Validation performed: Python syntax compilation passed; synthetic ESP vibration-fallback and electrical-primary cases each detected a 10-minute stopped interval correctly; cover image, production-history trend and sample Word report rendered successfully. Actual weekly exports and chat archives are still required to validate well-by-well results before operational use.
+
+## 2026-12-31 - WhatsApp TXT/MD support
+
+- Added separate upload controls for the one-time complete WhatsApp archive and recurring weekly message extracts.
+- Both upload controls accept `.txt` and `.md`.
+- Extended the WhatsApp parser to support Markdown date headings and time-stamped sender blocks in addition to standard WhatsApp TXT exports.
+- Historical archive is stored under a canonical `data/chat_history/master.txt` name regardless of uploaded extension, preventing duplicate `.txt` and `.md` master archives in team storage.
+- Updated the app's selected-file summary and README instructions.
+- Clarified that WhatsApp message timestamps are not shutdown/restart timestamps; explicit daily report From/To intervals remain the primary downtime evidence.

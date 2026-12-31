@@ -32,7 +32,7 @@ ASSETS = os.path.join(SETTINGS, "assets")
 def classify(fname):
     stem = os.path.splitext(fname)[0].upper()
     ext = os.path.splitext(fname)[1].lower()
-    if ext == ".txt":
+    if ext in (".txt", ".md"):
         return "chat"
     for tag, kind in (("ESP__", "ESP"), ("RRL__", "RRL"), ("NF__", "NF"), ("TEST__", "test")):
         if stem.startswith(tag) and ext in (".csv", ".xlsx", ".xlsm", ".xls"):
@@ -141,11 +141,13 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         parsed = read_chat(chat_path)
         chat.extend(parsed)
         log(f"Weekly chat export: {os.path.basename(chat_path)} ({len(parsed)} messages)")
-    historical_chat = os.path.join(DATA, "chat_history", "master.txt")
-    if os.path.exists(historical_chat):
+    history_dir = os.path.join(DATA, "chat_history")
+    historical_files = [os.path.join(history_dir, n) for n in os.listdir(history_dir)
+                        if n.lower().endswith((".txt", ".md"))] if os.path.isdir(history_dir) else []
+    for historical_chat in sorted(historical_files):
         parsed = read_chat(historical_chat)
         chat.extend(parsed)
-        log(f"Stored historical chat archive: {len(parsed)} messages")
+        log(f"Stored historical chat archive ({os.path.basename(historical_chat)}): {len(parsed)} messages")
     # De-duplicate overlapping exports (e.g. master archive + weekly extract).
     seen_chat = set()
     unique_chat = []

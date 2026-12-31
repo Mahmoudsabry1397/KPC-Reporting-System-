@@ -170,27 +170,55 @@ def _ts(d, t):
 
 
 def read_chat(path):
-    """Return list of messages: {ts, sender, text, tag_wells(list of raw names), lift, obs, recs}."""
+    """Read WhatsApp TXT exports and Markdown chat extracts.
+
+    Supports standard WhatsApp [MM/DD/YY, time] Sender: message exports and
+    Markdown exports with date headings (## December 21, 2026) followed by
+    [1:39 AM] **Sender:** message blocks. Message timestamps are retained for
+    engineering context only; downtime intervals must come from daily reports.
+    """
     txt = open(path, encoding="utf-8", errors="ignore").read().replace("\u202f", " ").replace("\u200e", "")
-    msgs, cur = [], None
+    msgs, cur, current_day = [], None, None
+    md_header = re.compile(r"^\s*\[(\d{1,2}:\d{2}(?::\d{2})?\s*[AP]M)\]\s*(?:\*\*|__)(.*?)(?:\*\*|__)\s*:?[ \t]*(.*)$", re.I)
+    date_heading = re.compile(r"^\s*#{1,6}\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})\s*$")
     for line in txt.splitlines():
+        dh = date_heading.match(line)
+        if dh:
+            if cur:
+                msgs.append(cur); cur = None
+            current_day = pd.to_datetime(dh.group(1), errors="coerce")
+            continue
         m = _HDR.match(line)
         if m:
             if cur:
                 msgs.append(cur)
             cur = {"ts": _ts(m.group(1), m.group(2)), "sender": m.group(3).strip(), "lines": [m.group(4)]}
-        elif re.match(r"^\[\d{1,2}/\d{1,2}/\d{2,4}, ", line):
-            continue  # system notification line
-        elif cur is not None:
-            cur["lines"].append(line)
+            continue
+        mm = md_header.match(line)
+        if mm and current_day is not None and not pd.isna(current_day):
+            if cur:
+                msgs.append(cur)
+            tm = mm.group(1).strip()
+            ts = pd.to_datetime(f"{current_day.strftime('%Y-%m-%d')} {tm}", errors="coerce")
+            sender = re.sub(r"\s+", " ", mm.group(2)).strip().rstrip(":")
+            first = mm.group(3).strip()
+            cur = {"ts": ts, "sender": sender, "lines": [first] if first else []}
+            continue
+        if re.match(r"^\[\d{1,2}/\d{1,2}/\d{2,4}, ", line):
+            continue  # WhatsApp system notification
+        if cur is not None:
+            # Markdown quote markers are presentation, not message content.
+            cur["lines"].append(re.sub(r"^\s*>\s?", "", line))
     if cur:
         msgs.append(cur)
+
     out = []
     for m in msgs:
         if pd.isna(m["ts"]):
             continue
-        lines = [re.sub(r"<(image|document|video|audio|sticker) omitted>", "", l).strip() for l in m["lines"]]
-        lines = [l for l in lines if l]
+        lines = [re.sub(r"<(image|document|video|audio|sticker) omitted>", "", l).strip()
+                 for l in m["lines"]]
+        lines = [re.sub(r"^_+|_+$", "", l).strip() for l in lines if l.strip()]
         if not lines:
             continue
         tag_wells, lift, body = [], "", lines
@@ -202,6 +230,8 @@ def read_chat(path):
         obs, recs, in_rec = [], [], False
         for l in body:
             clean = l.lstrip("*-•· ").strip()
+            if not clean:
+                continue
             if re.match(r"^recommend", clean, re.I):
                 in_rec = True
                 rest = clean.split(":", 1)[1].strip() if ":" in clean else ""
@@ -212,3 +242,4 @@ def read_chat(path):
         out.append({"ts": m["ts"], "sender": m["sender"], "text": "\n".join(lines),
                     "tag_wells": tag_wells, "lift": lift, "obs": obs, "recs": recs})
     return out
+
