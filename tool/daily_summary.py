@@ -559,7 +559,7 @@ def apply_daily_events(path,results,t0,t1):
             active_well = explicit[-1]
         # Only treat explicit operational state statements as transitions.
         restarted = bool(re.search(r'\b(?:well\s+)?(?:has\s+)?restarted(?:\s+again)?\b|\breturned\s+to\s+running\s+status\b', body, re.I))
-        stopped = bool(re.search(r'\b(?:well\s+)?stopped\s+again\b|\bwell\s+has\s+stopped\b', body, re.I))
+        stopped = bool(re.search(r'\b(?:the\s+)?well\s+(?:has\s+)?stopped\s+again\b|\bwell\s+has\s+stopped\b', body, re.I))
         if not active_well:
             continue
         key = wkey(active_well)
