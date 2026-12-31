@@ -68,12 +68,52 @@ def build_evidence(results, chat, test_info, quality_rows, daily_conflicts, t0, 
             r = by_key.get(key)
             if not r:
                 continue
+            ts = msg.get("ts")
+            timestamp = ts.strftime("%Y-%m-%d %H:%M") if ts is not None and not pd.isna(ts) else ""
             for category, pattern, confidence, impact in _RULES:
                 if pattern.search(body):
                     add(r["well"], category, "WhatsApp TXT/MD",
-                        msg["ts"].strftime("%Y-%m-%d %H:%M") if not pd.isna(msg.get("ts")) else "",
-                        confidence, impact, body)
-                    break
+                        timestamp, confidence, impact, body)
+
+    # Trend-based anomaly candidates. These are review flags, never downtime events.
+    # Only inspect samples during independently confirmed running periods.
+    for r in results:
+        df = r.get("df")
+        if df is None or df.empty:
+            continue
+        run_mask = r.get("run_mask")
+        if run_mask is None:
+            continue
+        channels = {
+            "amps": "Motor current",
+            "freq": "Motor frequency",
+            "pip": "Pump intake pressure",
+            "thp": "Tubing head pressure",
+            "csg": "Casing pressure",
+            "mtemp": "Motor temperature",
+            "vib": "Vibration",
+        }
+        for channel, label in channels.items():
+            if channel not in df.columns:
+                continue
+            series = pd.to_numeric(df[channel], errors="coerce").dropna()
+            if series.empty:
+                continue
+            mask = run_mask.reindex(series.index, method="nearest", tolerance=pd.Timedelta("10min")) if hasattr(run_mask, "reindex") else None
+            if mask is None:
+                continue
+            active = series[mask.fillna(False).astype(bool)]
+            if len(active) < 12:
+                continue
+            # A nearly constant signal over many running samples may indicate a frozen tag.
+            med = float(active.median())
+            spread = float(active.quantile(0.95) - active.quantile(0.05))
+            scale = max(abs(med), 1.0)
+            if spread <= max(scale * 0.002, 1e-6):
+                add(r["well"], "Trend anomaly candidate", "ForeSite time-series analysis",
+                    f"{active.index.min():%Y-%m-%d %H:%M} to {active.index.max():%Y-%m-%d %H:%M}",
+                    "Low", "Potential flatlined tag while the well is independently classified as running; verify against raw signal and operating context. Not downtime proof.",
+                    f"{label} has {len(active)} running samples with 5th-95th percentile spread {spread:.4g} around median {med:.4g}.")
 
     # Data quality flags are evidence, never shutdown events.
     for item in quality_rows or []:
