@@ -22,7 +22,7 @@ from tool import charts as ch  # noqa: E402
 from tool import pump as pp  # noqa: E402
 from tool import dyna as dy  # noqa: E402
 from tool.report import build_report  # noqa: E402
-from tool.daily_summary import apply_daily_events  # noqa: E402
+from tool.daily_summary import apply_daily_events, apply_md_events  # noqa: E402
 
 INPUT = os.path.join(BASE, "input")
 OUTPUT = os.path.join(BASE, "output")
@@ -33,7 +33,7 @@ ASSETS = os.path.join(SETTINGS, "assets")
 def classify(fname):
     stem = os.path.splitext(fname)[0].upper()
     ext = os.path.splitext(fname)[1].lower()
-    if ext == ".txt":
+    if ext in (".txt", ".md", ".markdown"):
         return "chat"
     if stem.startswith("DAILY__") and ext in (".xlsx", ".xlsm"):
         return "daily"
@@ -144,11 +144,12 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         parsed = read_chat(chat_path)
         chat.extend(parsed)
         log(f"Weekly chat export: {os.path.basename(chat_path)} ({len(parsed)} messages)")
-    historical_chat = os.path.join(DATA, "chat_history", "master.txt")
-    if os.path.exists(historical_chat):
-        parsed = read_chat(historical_chat)
-        chat.extend(parsed)
-        log(f"Stored historical chat archive: {len(parsed)} messages")
+    historical_paths = [os.path.join(DATA, "chat_history", "master" + ext) for ext in (".txt", ".md")]
+    for historical_chat in historical_paths:
+        if os.path.exists(historical_chat):
+            parsed = read_chat(historical_chat)
+            chat.extend(parsed)
+            log(f"Stored historical chat archive ({os.path.basename(historical_chat)}): {len(parsed)} messages")
     # De-duplicate overlapping exports (e.g. master archive + weekly extract).
     seen_chat = set()
     unique_chat = []
@@ -179,6 +180,14 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
             log(f"  {lift:3s} {w:16s} downtime {results[-1]['down_pct']:6.2f}%  ({results[-1]['mode']})")
 
     daily_event_rows, daily_conflicts = [], []
+    md_files = [p for p in files["chat"] if os.path.splitext(p)[1].lower() in (".md", ".markdown")]
+    if md_files:
+        md_applied, md_conflicts = [], []
+        for md_path in md_files:
+            a_rows, a_conflicts = apply_md_events(md_path, results, t0, t1, log)
+            md_applied.extend(a_rows); md_conflicts.extend(a_conflicts)
+        daily_event_rows, daily_conflicts = md_applied, md_conflicts
+        log(f"Weekly MD Daily Surveillance evidence: applied {len(daily_event_rows)} event(s); {len(daily_conflicts)} well(s) need reconciliation.")
     if files["daily"]:
         if len(files["daily"]) > 1:
             log("More than one Daily Summary workbook supplied; using the first file only.")

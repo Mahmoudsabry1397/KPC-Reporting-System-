@@ -85,13 +85,12 @@ rrl_files = st.file_uploader("RRL data from Foresite (Excel or CSV)", accept_mul
 nf_files = st.file_uploader("NF data from Foresite (Excel or CSV)", accept_multiple_files=True, type=XL, key="nf")
 test_file = st.file_uploader("Well test sheet (Excel)", type=["xlsx", "xlsm"], key="test")
 st.caption("Upload the complete historical WhatsApp export once. It is retained in team storage when GitHub team storage is enabled. Then upload the current week's extracted chat each reporting cycle.")
-history_chat_file = st.file_uploader("Historical WhatsApp chat archive - upload once (.txt)", type=["txt"], key="chat_history")
-chat_files = st.file_uploader("Weekly WhatsApp chat export(s) (.txt)", accept_multiple_files=True, type=["txt"], key="chat_weekly")
-daily_summary_file = st.file_uploader("Daily Surveillance Summary downtime workbook (.xlsx) - optional; must contain Raw stopped windows with Well / From / To", type=["xlsx", "xlsm"], key="daily_summary")
+history_chat_file = st.file_uploader("Historical WhatsApp archive - upload once (.txt or .md)", type=["txt", "md"], key="chat_history")
+chat_files = st.file_uploader("Weekly WhatsApp export / Weekly MD (contains Daily Surveillance screenshots) (.txt or .md)", accept_multiple_files=True, type=["txt", "md"], key="chat_weekly")
+st.caption("The Weekly MD is scanned for Daily Surveillance Summary text and embedded/linked screenshots. No separate downtime workbook or manual From/To entry is required.")
 weekly = [(f, "ESP__") for f in (esp_files or [])] + [(f, "RRL__") for f in (rrl_files or [])] + \
          [(f, "NF__") for f in (nf_files or [])] + ([(test_file, "TEST__")] if test_file else []) + \
-         [(f, "WEEKLY_CHAT__") for f in (chat_files or [])] + \
-         ([(daily_summary_file, "DAILY__")] if daily_summary_file else [])
+         [(f, "WEEKLY_CHAT__") for f in (chat_files or [])]
 have_data = bool(esp_files or rrl_files or nf_files)
 
 
@@ -116,7 +115,7 @@ if weekly or history_chat_file:
     st.write("Files selected: " + ", ".join(f"{lab or 'chat'}: {n}" for lab, n in (
         ("ESP", len(esp_files or [])), ("RRL", len(rrl_files or [])), ("NF", len(nf_files or [])),
         ("well test", 1 if test_file else 0), ("weekly chat", len(chat_files or [])),
-        ("historical archive", 1 if history_chat_file else 0), ("daily summary", 1 if daily_summary_file else 0))))
+        ("historical archive", 1 if history_chat_file else 0))))
 
 if st.button("Generate report", type="primary", disabled=not have_data):
     logs, result, notes = [], None, []
@@ -134,7 +133,8 @@ if st.button("Generate report", type="primary", disabled=not have_data):
                     shutil.copytree(os.path.join(BASE, "data"), data, dirs_exist_ok=True)
                 before = store.snapshot(data)
                 if history_chat_file is not None:
-                    history_path = os.path.join(data, "chat_history", "master.txt")
+                    history_ext = os.path.splitext(history_chat_file.name)[1].lower() or ".txt"
+                    history_path = os.path.join(data, "chat_history", "master" + history_ext)
                     os.makedirs(os.path.dirname(history_path), exist_ok=True)
                     with open(history_path, "wb") as fh:
                         fh.write(history_chat_file.getbuffer())
