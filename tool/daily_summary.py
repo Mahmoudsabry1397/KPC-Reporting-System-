@@ -124,13 +124,13 @@ def _daily_text_events(content, t0, t1):
                             'evidence':'Listed under Stopped Wells for the daily 6 AM-to-6 AM reporting window.'})
     return [e for e in out if e['end']>e['start']]
 
+
 def _whatsapp_running_intervals(content, t0, t1):
-    """Extract explicitly reported restart-to-stop running intervals from WhatsApp MD exports."""
-    date_heading = re.compile(r'^##\s+(.+?)\s*
+    """Extract explicitly timestamped restart-to-stop intervals from WhatsApp MD."""
+    headings=list(re.finditer(r'^##\s+(.+?)\s*
     content = Path(path).read_text(encoding='utf-8', errors='ignore')
     status_events = _daily_text_events(content, t0, t1)
-    running_intervals = _whatsapp_running_intervals(content, t0, t1)
-    status_events = _subtract_running_intervals(status_events, running_intervals)
+    status_events = _subtract_running_intervals(status_events, _whatsapp_running_intervals(content, t0, t1))
     images = list(_image_paths(path, content))
     explicit_events = []
     if log_fn:
@@ -209,12 +209,7 @@ def apply_md_events(path, results, t0, t1, log_fn=None):
             def names(m):
                 if not m: return set()
                 return {wkey(x.strip(' -*•\t')) for line in m.group(1).splitlines() for x in re.split(r',|;|\band\b', line, flags=re.I) if x.strip(' -*•\t')}
-            stopped_names, comm_names = names(sm), names(mm)
-            # The lists must account for their declared counts before they can
-            # be used to infer that an unlisted ForeSite well was running.
-            if len(stopped_names) != stopped or len(comm_names) != comm:
-                continue
-            nonrunning = stopped_names | comm_names
+            nonrunning = names(sm) | names(mm)
             valid_windows += 1
             for r in results:
                 if r['key'] not in nonrunning:
@@ -331,8 +326,8 @@ def apply_daily_events(path,results,t0,t1):
         else: safe.append(e)
     a,c=_apply_events(safe,results,t0,t1)
     return a, conflicts+c
-, re.M)
-    msg_header = re.compile(r'^\[(\d{1,2}:\d{2}\s*[AP]M)\]\s*(.*)
+,content,re.M))
+    header=re.compile(r'^\[(\d{1,2}:\d{2}\s*[AP]M)\]\s*(.*)
     content = Path(path).read_text(encoding='utf-8', errors='ignore')
     status_events = _daily_text_events(content, t0, t1)
     images = list(_image_paths(path, content))
@@ -530,79 +525,55 @@ def apply_daily_events(path,results,t0,t1):
         else: safe.append(e)
     a,c=_apply_events(safe,results,t0,t1)
     return a, conflicts+c
-, re.I)
-    headings = list(date_heading.finditer(content))
-    messages = []
-    for hi, heading in enumerate(headings):
-        try:
-            day = pd.Timestamp(pd.to_datetime(heading.group(1), errors='raise')).normalize()
-        except Exception:
-            continue
-        section_end = headings[hi + 1].start() if hi + 1 < len(headings) else len(content)
-        section = content[heading.end():section_end]
-        matches = list(msg_header.finditer(section))
-        for mi, match in enumerate(matches):
-            try:
-                ts = pd.Timestamp(pd.to_datetime(f"{day.date()} {match.group(1)}", errors='raise'))
-            except Exception:
-                continue
-            end = matches[mi + 1].start() if mi + 1 < len(matches) else len(section)
-            body = section[match.start():end]
-            messages.append((ts, body))
-    messages.sort(key=lambda x: x[0])
-    active_well = None
-    open_runs = {}
-    runs = []
-    for ts, body in messages:
-        explicit = re.findall(r'\b([A-Z][A-Z0-9]*(?:-[A-Z0-9]+){1,4})\s*\|\s*(?:ESP|RRL|SRP|NF)\b', body, re.I)
-        if explicit:
-            active_well = explicit[-1]
-        # Only treat explicit operational state statements as transitions.
-        restarted = bool(re.search(r'\b(?:well\s+)?(?:has\s+)?restarted(?:\s+again)?\b|\breturned\s+to\s+running\s+status\b', body, re.I))
-        stopped = bool(re.search(r'\b(?:the\s+)?well\s+(?:has\s+)?stopped\s+again\b|\bwell\s+has\s+stopped\b', body, re.I))
-        if not active_well:
-            continue
-        key = wkey(active_well)
-        # WhatsApp quoted-message exports repeat the earlier restart text inside
-        # the later stop message. If both phrases occur together, preserve the
-        # already-open restart time rather than resetting it to the stop message.
-        if restarted and not stopped:
-            open_runs[key] = (active_well, ts)
-        if stopped and key in open_runs:
-            name, start = open_runs.pop(key)
-            if ts > start:
-                runs.append({'well': name, 'key': key, 'start': max(start, t0), 'end': min(ts, t1),
-                             'source': 'Weekly MD WhatsApp restart/stop messages',
-                             'evidence': f'Explicit restart at {start:%d-%b-%Y %H:%M}; stopped again at {ts:%d-%b-%Y %H:%M}.',
-                             'event_type': 'reported_running_interval'})
-    return [x for x in runs if x['end'] > x['start']]
+,re.M)
+    messages=[]
+    for i,h in enumerate(headings):
+        try: day=pd.Timestamp(pd.to_datetime(h.group(1),errors='raise')).normalize()
+        except Exception: continue
+        end=headings[i+1].start() if i+1<len(headings) else len(content)
+        section=content[h.end():end]
+        matches=list(header.finditer(section))
+        for j,m in enumerate(matches):
+            try: ts=pd.Timestamp(pd.to_datetime(f"{day.date()} {m.group(1)}",errors='raise'))
+            except Exception: continue
+            stop=matches[j+1].start() if j+1<len(matches) else len(section)
+            messages.append((ts,section[m.start():stop]))
+    messages.sort(key=lambda x:x[0])
+    active=None; opened={}; runs=[]
+    for ts,body in messages:
+        names=re.findall(r'\b([A-Z][A-Z0-9]*(?:-[A-Z0-9]+){1,4})\s*\|\s*(?:ESP|RRL|SRP|NF)\b',body,re.I)
+        if names: active=names[-1]
+        if not active: continue
+        key=wkey(active)
+        restart=bool(re.search(r'\b(?:well\s+)?(?:has\s+)?restarted(?:\s+again)?\b|\breturned\s+to\s+running\s+status\b',body,re.I))
+        stopped=bool(re.search(r'\b(?:the\s+)?well\s+(?:has\s+)?stopped\s+again\b|\bwell\s+has\s+stopped\b',body,re.I))
+        if restart and not stopped: opened[key]=(active,ts)
+        elif stopped and key in opened:
+            well,start=opened.pop(key)
+            a,b=max(start,t0),min(ts,t1)
+            if b>a:
+                runs.append({'well':well,'key':key,'start':a,'end':b,
+                    'source':'Weekly MD WhatsApp restart/stop messages',
+                    'evidence':f'Explicit restart at {start:%d-%b-%Y %H:%M}; stopped again at {ts:%d-%b-%Y %H:%M}.',
+                    'event_type':'reported_running_interval'})
+    return runs
 
-
-def _subtract_running_intervals(status_events, running_intervals):
-    """A reported restart-to-stop interval is running time inside a daily stopped window."""
-    out = []
-    by_key = {}
-    for run in running_intervals:
-        by_key.setdefault(run['key'], []).append(run)
-    for event in status_events:
-        pieces = [(event['start'], event['end'])]
-        for run in by_key.get(event['key'], []):
-            next_pieces = []
-            for a, b in pieces:
-                if run['end'] <= a or run['start'] >= b:
-                    next_pieces.append((a, b))
-                    continue
-                if run['start'] > a:
-                    next_pieces.append((a, run['start']))
-                if run['end'] < b:
-                    next_pieces.append((run['end'], b))
-            pieces = next_pieces
-        for a, b in pieces:
-            if b > a:
-                out.append({**event, 'start': a, 'end': b,
-                            'evidence': event['evidence'] + ' Running interval(s) explicitly removed using WhatsApp restart/stop messages.'})
+def _subtract_running_intervals(events,runs):
+    by_key={}
+    for run in runs: by_key.setdefault(run['key'],[]).append(run)
+    out=[]
+    for event in events:
+        pieces=[(event['start'],event['end'])]
+        for run in by_key.get(event['key'],[]):
+            nxt=[]
+            for a,b in pieces:
+                if run['end']<=a or run['start']>=b: nxt.append((a,b)); continue
+                if run['start']>a: nxt.append((a,run['start']))
+                if run['end']<b: nxt.append((run['end'],b))
+            pieces=nxt
+        for a,b in pieces:
+            if b>a: out.append({**event,'start':a,'end':b,'evidence':event['evidence']+' Explicit running interval excluded.'})
     return out
-
 
 def load_md_events(path, t0, t1, log_fn=None):
     content = Path(path).read_text(encoding='utf-8', errors='ignore')
