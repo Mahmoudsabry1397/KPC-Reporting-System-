@@ -265,16 +265,16 @@ def test_daily_summary_reasons_and_whatsapp_messages_do_not_break_fleet_reconcil
 
     md_path = tmp_path / "weekly.md"
     md_path.write_text(
-        "(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\\n"
-        "Total Wells Tracked: 31\\nRunning: 27\\nStopped: 3\\nMiscommunication: 1\\n"
-        "Stopped Wells (3):\\n- BERENICE-17, NU-17, MENES-31\\n"
-        "Miscommunication Wells (1):\\n* Lithum-1X\\n"
-        "[12/22/26, 10:08:49 AM] You: follow-up message mentioning NU-16\\n"
-        "(22-Dec-2026 6 AM) to (23-Dec-2026 6 AM)\\n"
-        "Total Wells Tracked: 31\\nRunning: 27\\nStopped: 3\\nMiscommunication: 1\\n"
-        "Stopped Wells (3):\\n- BERENICE-17, NU-17 (Waiting for commissioning), MENES-31 (Intermittent well)\\n"
-        "Miscommunication Wells (1):\\n* Lithum-1X\\n"
-        "[12/23/26, 10:08:49 AM] You: another follow-up mentioning BERENICE-22\\n",
+        "(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\n"
+        "Total Wells Tracked: 31\nRunning: 27\nStopped: 3\nMiscommunication: 1\n"
+        "Stopped Wells (3):\n- BERENICE-17, NU-17, MENES-31\n"
+        "Miscommunication Wells (1):\n* Lithum-1X\n"
+        "[12/22/26, 10:08:49 AM] You: follow-up message mentioning NU-16\n"
+        "(22-Dec-2026 6 AM) to (23-Dec-2026 6 AM)\n"
+        "Total Wells Tracked: 31\nRunning: 27\nStopped: 3\nMiscommunication: 1\n"
+        "Stopped Wells (3):\n- BERENICE-17, NU-17 (Waiting for commissioning), MENES-31 (Intermittent well)\n"
+        "Miscommunication Wells (1):\n* Lithum-1X\n"
+        "[12/23/26, 10:08:49 AM] You: another follow-up mentioning BERENICE-22\n",
         encoding="utf-8",
     )
     t0, t1 = pd.Timestamp("2026-12-21 06:00"), pd.Timestamp("2026-12-23 06:00")
