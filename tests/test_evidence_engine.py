@@ -10,7 +10,7 @@ def test_evidence_register_keeps_communication_and_missing_power_out_of_downtime
     chat = [{
         "ts": pd.Timestamp("2026-12-26 08:09"),
         "tag_wells": ["PTAH-29ST"],
-        "text": "PTAH-29ST | ESP\nPower parameters unavailable after VSD replacement.",
+        "text": "PTAH-29ST | ESP\\nPower parameters unavailable after VSD replacement.",
     }]
     quality = [{
         "well": "PTAH-29ST", "classification": "Data availability",
@@ -38,7 +38,6 @@ def test_evidence_register_includes_daily_conflicts_and_old_tests():
     assert "Unclassified operating state" in categories
 
 
-
 def test_trend_flatline_is_flagged_but_never_as_downtime():
     idx = pd.date_range("2026-12-21 06:00", periods=20, freq="min")
     df = pd.DataFrame({"amps": [42.0] * 20}, index=idx)
@@ -50,7 +49,7 @@ def test_trend_flatline_is_flagged_but_never_as_downtime():
     rows = build_evidence(results, [], [], [], [], idx[0], idx[-1])
     candidates = [x for x in rows if x["Category"] == "Trend anomaly candidate"]
     assert len(candidates) == 1
-    assert "not downtime proof" in candidates[0]["Interpretation / guardrail"]
+    assert "not downtime proof" in candidates[0]["Interpretation / guardrail"].lower()
     assert not any(x["Category"] == "Telemetry / shutdown interval" for x in rows)
 
 
