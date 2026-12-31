@@ -118,6 +118,7 @@ def _daily_text_events(content, t0, t1):
             names.extend(x.strip() for x in re.split(r',|;|\band\b',line,flags=re.I) if x.strip())
         for well in names:
             well=re.sub(r'\s+',' ',well).strip(' -•')
+            well=re.sub(r'\s*\([^)]*\)\s*$','',well).strip()
             if well and re.match(r'^[A-Z][A-Z0-9 -]{1,30}$',well,re.I):
                 out.append({'well':well,'key':wkey(well),'start':max(a,t0),'end':min(b,t1),
                             'source':'Weekly MD - Daily Surveillance Summary text',
@@ -326,13 +327,14 @@ def apply_md_events(path, results, t0, t1, log_fn=None):
             if None in (tracked, running, stopped, comm) or tracked != running + stopped + comm:
                 continue
             sm = re.search(r'Stopped\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:Miscommunication\s+Wells|$)', block, re.I | re.S)
-            mm = re.search(r'Miscommunication\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:$)', block, re.I | re.S)
+            mm = re.search(r'Miscommunication\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?=^\s*\[\d{1,2}/\d{1,2}/\d{2,4},|\Z)', block, re.I | re.S | re.M)
             def names(m):
                 if not m: return set()
                 found = set()
                 for line in m.group(1).splitlines():
                     for item in re.split(r',|;|\band\b', line, flags=re.I):
                         name = item.strip(' -*•\t')
+                        name = re.sub(r'\s*\([^)]*\)\s*$', '', name).strip()
                         if name and name.lower() not in {'none', 'no wells', 'n/a', 'na'}:
                             found.add(wkey(name))
                 return found
