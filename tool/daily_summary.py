@@ -157,7 +157,7 @@ def _whatsapp_running_intervals(content, t0, t1):
         # Ignore quoted historical text: WhatsApp exports repeat quoted messages
         # inside replies, but only the newly authored lines define this transition.
         state_text = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith(">"))
-        restarted = bool(re.search(r'^\s*[*•-]?\s*(?:the\s+)?well\s+(?:has\s+)?restarted(?:\s+again)?[.!]?\s*$|^\s*returned\s+to\s+running\s+status[.!]?\s*$|^\s*the\s+well\s+is\s+back\s+to\s+run(?:ning)?\b.*
+        restarted = bool(re.search(r'^\s*[*•-]?\s*(?:the\s+)?well\s+(?:has\s+)?restarted(?:\s+again)?[.!]?\s*$|^\s*[*•-]?\s*returned\s+to\s+running\s+status[.!]?\s*$|^\s*[*•-]?\s*the\s+well\s+is\s+back\s+to\s+run(?:ning)?\b.*$', state_text, re.I | re.M))
         stopped = bool(re.search(r'\b(?:the\s+)?well\s+(?:has\s+)?stopped\s+again\b|\bwell\s+has\s+stopped\b', state_text, re.I))
         if restarted and not stopped:
             opened[key] = (active_well, ts)
