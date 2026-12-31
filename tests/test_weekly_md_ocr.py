@@ -230,3 +230,31 @@ def test_partial_daily_stopped_status_does_not_replace_weekly_foresite_downtime(
     assert results[0]["down_h"] == 3.36
     assert any(c["well"] == "PTAH-29ST" and "ForeSite-calculated downtime was retained" in c["review"]
                for c in conflicts)
+
+
+
+def test_whatsapp_restart_parser_ignores_historical_restart_narrative(tmp_path):
+    from tool.daily_summary import _whatsapp_running_intervals
+
+    content = """## December 26, 2026
+[10:54 PM] **You:** BERENICE-17 | ESP
+The well has restarted twice before being stopped again.
+
+[11:47 PM] **You:**
+> _The well has restarted twice before being stopped again._
+* The well has restarted again.
+
+## December 27, 2026
+[12:45 AM] **You:**
+> _The well has restarted again._
+* The well stopped again.
+"""
+    t0 = pd.Timestamp("2026-12-21 06:00")
+    t1 = pd.Timestamp("2026-12-28 06:00")
+    runs = _whatsapp_running_intervals(content, t0, t1)
+
+    assert len(runs) == 1
+    assert runs[0]["well"] == "BERENICE-17"
+    assert runs[0]["start"] == pd.Timestamp("2026-12-26 23:47")
+    assert runs[0]["end"] == pd.Timestamp("2026-12-27 00:45")
+    assert (runs[0]["end"] - runs[0]["start"]).total_seconds() == 58 * 60
