@@ -15,7 +15,7 @@ _RULES = [
     ("Confirmed stop / shutdown", re.compile(r"\b(stopped|shutdown|shut down|tripped|well down)\b", re.I), "High", "Possible operating-state transition"),
     ("Restart / returned to operation", re.compile(r"\b(restarted|back to running|returned to running|started up)\b", re.I), "High", "Possible operating-state transition"),
     ("Communication / telemetry loss", re.compile(r"\b(miscommunication|communication (lost|loss|restored)|no communication|offline|signal lost)\b", re.I), "High", "Data availability only; not downtime by itself"),
-    ("Power telemetry issue", re.compile(r"\bpower\s+parameters?\s+(?:are\s+)?(?:unavailable|not\s+available|missing)\b|\bamps?\s+(?:zero|unavailable|not\s+updating)\b|\bfrequency\s+(?:zero|unavailable|not\s+updating)\b", re.I), "Medium", "Electrical telemetry quality; not proof of shutdown"),
+    ("Power telemetry issue", re.compile(r"\bpower\b.{0,50}\b(unavailable|not\s+available|missing)\b|\bamps?\s+(?:zero|unavailable|not\s+updating)\b|\bfrequency\s+(?:zero|unavailable|not\s+updating)\b", re.I), "Medium", "Electrical telemetry quality; not proof of shutdown"),
     ("Sensor / surface telemetry issue", re.compile(r"\b(sensor (issue|failure|zero|not updating)|surface parameters? (unavailable|not available)|pressure (sensor|parameters?) (zero|unavailable))\b", re.I), "Medium", "Sensor/data quality; not proof of shutdown"),
     ("Workover / rig activity", re.compile(r"\b(rig move|workover|w/o|under commissioning|waiting for commissioning)\b", re.I), "Medium", "Operational context; verify actual well status"),
 ]
