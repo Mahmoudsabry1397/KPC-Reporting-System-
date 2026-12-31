@@ -316,7 +316,8 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         k = r["key"]
         near = [m for m in per_chat.get(k, [])]
         for e in r["events"]:
-            note = (e.get("evidence", "Daily Surveillance Summary stopped window") if e.get("source") == "Daily Surveillance Summary" else "")
+            evidence_source = e.get("source", "ForeSite signal analysis")
+            note = e.get("evidence", "") if "Daily Surveillance Summary" in evidence_source or "Weekly MD" in evidence_source else ""
             cands = sorted(near, key=lambda m: (not m["tag_wells"], m["ts"]))
             for m in cands:
                 first = (m["obs"][0] if m["obs"] else m["text"].split("\n")[0])
@@ -326,7 +327,8 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
                     note = professional_comment(first)[:180]
                     break
             ev_rows.append({"well": r["well"], "lift": r["lift"], "start": e["start"].strftime("%d-%b %H:%M"),
-                            "end": "still stopped" if e["end"] >= t1 else e["end"].strftime("%d-%b %H:%M"), "dur_h": e["dur_min"] / 60, "note": note,
+                            "end": "still stopped" if e["end"] >= t1 else e["end"].strftime("%d-%b %H:%M"),
+                            "dur_h": e["dur_min"] / 60, "source": evidence_source, "note": note,
                             "_ts": e["start"]})
     ev_rows.sort(key=lambda e: (e["well"], e["_ts"]))
 
@@ -430,7 +432,8 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         "Stops": len(r["events"]), "State at end": r["state_end"],
         "Method": r["mode"], "Notes": " | ".join(r["notes"])} for r in results])
     events = pd.DataFrame([{"Well": e["well"], "Lift": e["lift"], "Stop": e["start"], "Restart": e["end"],
-                            "Duration (h)": round(e["dur_h"], 3), "Engineering comment": e["note"]} for e in ev_rows])
+                            "Duration (h)": round(e["dur_h"], 3), "Evidence source": e["source"],
+                            "Engineering comment": e["note"]} for e in ev_rows])
     cov = []
     for r in results:
         df = r["df"]

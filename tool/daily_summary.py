@@ -63,25 +63,40 @@ def _ocr_lines(path):
     except Exception as e:
         return [f'__OCR_ERROR__ {e}']
 
-def _parse_event_line(line, source):
-    # Accept rows such as WELL | 21-Dec-2026 10:00 | 21-Dec-2026 14:30 | 4h
-    s=re.sub(r'\s+',' ',line).strip(' |\t')
-    # OCR often collapses table cell boundaries to spaces, so accept either
-    # explicit delimiters or whitespace between the well and date columns.
-    m=re.search(r'^([A-Z][A-Z0-9 _-]{1,30}?)\s*[|,;\t ]+('+DATE+r'\s+'+TIME+r')\s*[|,;\t ]+('+DATE+r'\s+'+TIME+r')',s,re.I)
-    if not m: return None
-    well=m.group(1).strip(' -|')
-    a,b=_dt(m.group(2)),_dt(m.group(3))
-    if not well or a is None or b is None or b<=a: return None
-    return {'well':well,'key':wkey(well),'start':a,'end':b,'source':source,'evidence':s}
+def _parse_event_line(line, source, window_end=None):
+    """Parse one OCR shutdown row, including open-ended 'Till Now' rows."""
+    s = re.sub(r'\s+', ' ', line).strip(' |\t')
+    # Well name is the text before the first date/time token.
+    first = re.search(r'(' + DATE + r'\s+' + TIME + r')', s, re.I)
+    if not first:
+        return None
+    well = s[:first.start()].strip(' -|,:;')
+    # Remove table headings / OCR noise and retain a conservative well-name shape.
+    well = re.sub(r'\s+', ' ', well)
+    if not re.fullmatch(r'[A-Z][A-Z0-9 _-]{1,30}', well, re.I):
+        return None
+    a = _dt(first.group(1))
+    tail = s[first.end():]
+    second = re.search(r'(' + DATE + r'\s+' + TIME + r')', tail, re.I)
+    if second:
+        b = _dt(second.group(1))
+    elif re.search(r'\b(till\s*now|until\s*now|ongoing|still\s*stopped|not\s*restarted)\b', tail, re.I):
+        b = _dt(window_end) if window_end is not None else None
+    else:
+        return None
+    if a is None or b is None or b <= a:
+        return None
+    return {'well': well, 'key': wkey(well), 'start': a, 'end': b,
+            'source': source, 'evidence': s,
+            'event_type': 'explicit_shutdown'}
 
-def _events_from_ocr(lines, source):
+def _events_from_ocr(lines, source, window_end=None):
     out=[]; in_shutdown=False
     for line in lines:
         low=line.lower()
         if 'shutdown event' in low or ('well' in low and 'from' in low and 'to' in low): in_shutdown=True
         if in_shutdown:
-            e=_parse_event_line(line,source)
+            e=_parse_event_line(line,source,window_end)
             if e: out.append(e)
             if out and any(x in low for x in ('sensor data','power parameter','surface parameter','miscommunication wells')): in_shutdown=False
     return out
@@ -110,30 +125,46 @@ def _daily_text_events(content, t0, t1):
     return [e for e in out if e['end']>e['start']]
 
 def load_md_events(path, t0, t1, log_fn=None):
-    content=Path(path).read_text(encoding='utf-8',errors='ignore')
-    events=_daily_text_events(content,t0,t1)
-    images=list(_image_paths(path,content))
-    if log_fn: log_fn(f'Weekly MD: found {len(images)} screenshot/image asset(s).')
+    content = Path(path).read_text(encoding='utf-8', errors='ignore')
+    status_events = _daily_text_events(content, t0, t1)
+    images = list(_image_paths(path, content))
+    explicit_events = []
+    if log_fn:
+        log_fn(f'Weekly MD: found {len(images)} screenshot/image asset(s).')
     for img in images:
-        lines=_ocr_lines(img)
+        lines = _ocr_lines(img)
         if any(x.startswith('__OCR_ERROR__') for x in lines):
-            if log_fn: log_fn(f'OCR unavailable for {os.path.basename(img)}: {lines[0]}')
+            if log_fn:
+                log_fn(f'OCR unavailable for {os.path.basename(img)}: {lines[0]}')
             continue
-        found=_events_from_ocr(lines, f'Weekly MD screenshot: {os.path.basename(img)}')
-        events.extend(found)
-        if log_fn: log_fn(f'OCR {os.path.basename(img)}: {len(found)} explicit shutdown event row(s) detected.')
-    # Clip, sort, and merge overlapping/adjacent evidence for each well.
-    clean=[]
-    for e in events:
-        a=max(pd.Timestamp(e['start']),t0); b=min(pd.Timestamp(e['end']),t1)
-        if b>a: clean.append({**e,'start':a,'end':b})
-    clean.sort(key=lambda z:(z['key'],z['start']))
-    merged=[]
+        found = _events_from_ocr(lines, f'Weekly MD screenshot: {os.path.basename(img)}', t1)
+        explicit_events.extend(found)
+        if log_fn:
+            log_fn(f'OCR {os.path.basename(img)}: {len(found)} explicit shutdown event row(s) detected.')
+
+    # A detailed Shutdown Events row is more precise than a daily stopped-well
+    # status list. Never let a 24-hour status fallback inflate an explicit event
+    # for the same well. The daily list remains available as evidence for wells
+    # for which no explicit event row could be read.
+    explicit_keys = {e['key'] for e in explicit_events}
+    fallback_events = [e for e in status_events if e['key'] not in explicit_keys]
+    if log_fn and explicit_keys:
+        log_fn(f'Explicit shutdown rows take precedence over daily status fallback for {len(explicit_keys)} well(s).')
+
+    clean = []
+    for e in explicit_events + fallback_events:
+        a = max(pd.Timestamp(e['start']), t0)
+        b = min(pd.Timestamp(e['end']), t1)
+        if b > a:
+            clean.append({**e, 'start': a, 'end': b})
+    clean.sort(key=lambda z: (z['key'], z['start']))
+    merged = []
     for e in clean:
-        if merged and merged[-1]['key']==e['key'] and e['start']<=merged[-1]['end']:
-            merged[-1]['end']=max(merged[-1]['end'],e['end'])
-            merged[-1]['evidence'] += ' | merged overlapping/adjacent daily evidence'
-        else: merged.append(dict(e))
+        if merged and merged[-1]['key'] == e['key'] and e['start'] <= merged[-1]['end']:
+            merged[-1]['end'] = max(merged[-1]['end'], e['end'])
+            merged[-1]['evidence'] += ' | merged overlapping/adjacent evidence'
+        else:
+            merged.append(dict(e))
     return merged
 
 def apply_md_events(path, results, t0, t1, log_fn=None):
@@ -141,31 +172,57 @@ def apply_md_events(path, results, t0, t1, log_fn=None):
     return _apply_events(events,results,t0,t1)
 
 def _apply_events(events, results, t0, t1):
-    by_key={}
-    for e in events: by_key.setdefault(e['key'],[]).append(e)
-    applied,conflicts=[],[]
-    total_h=(t1-t0).total_seconds()/3600
-    result_keys={r['key'] for r in results}
-    for key,items in by_key.items():
+    by_key = {}
+    for e in events:
+        by_key.setdefault(e['key'], []).append(e)
+    applied, conflicts = [], []
+    total_h = (t1 - t0).total_seconds() / 3600
+    total_min = int(round((t1 - t0).total_seconds() / 60))
+    result_keys = {r['key'] for r in results}
+    for key, items in by_key.items():
         if key not in result_keys:
-            conflicts.append({'well':items[0]['well'],'daily_pct':sum((e['end']-e['start']).total_seconds() for e in items)/((t1-t0).total_seconds())*100,
-                              'foresite_pct':None,'review':'Well appears in Daily Summary evidence but is absent from current ForeSite master list; verify lift group / exports.'})
+            conflicts.append({'well': items[0]['well'],
+                              'daily_pct': sum((e['end']-e['start']).total_seconds() for e in items) / ((t1-t0).total_seconds()) * 100,
+                              'foresite_pct': None,
+                              'review': 'Well appears in Daily Summary evidence but is absent from current ForeSite master list; verify lift group / exports.'})
     for r in results:
-        items=by_key.get(r['key'],[])
-        if not items: continue
-        daily_min=sum((e['end']-e['start']).total_seconds()/60 for e in items)
-        daily_pct=daily_min/((t1-t0).total_seconds()/60)*100
-        r['events']=[{'start':e['start'],'end':e['end'],'dur_min':(e['end']-e['start']).total_seconds()/60,
-                      'source':e['source'],'evidence':e['evidence']} for e in items]
-        r['down_min']=daily_min; r['down_h']=daily_min/60; r['down_pct']=daily_pct
-        r['unknown_h']=max(0.0,float(r.get('unknown_h',0))-r['down_h'])
-        r['uptime_h']=max(0.0,total_h-r['down_h']-r['unknown_h'])
-        r['state_end']='Stopped' if items[-1]['end']>=t1 else r.get('state_end','Unknown')
-        r['mode']='Daily Surveillance Summary (Weekly MD evidence)'
-        r['notes']=list(r.get('notes',[]))+['Downtime derived from Daily Surveillance Summary evidence embedded/linked in the Weekly MD; overlapping intervals merged.']
-        applied.extend({'Well':r['well'],'From':e['start'],'To':e['end'],
-                        'Duration (h)':round((e['end']-e['start']).total_seconds()/3600,3),'Evidence':e['evidence']} for e in items)
-    return applied,conflicts
+        items = by_key.get(r['key'], [])
+        if not items:
+            continue
+        # Minute-resolution event mask lets us reconcile downtime with ForeSite's
+        # evidence/unknown masks without double-counting overlapping minutes.
+        idx = pd.date_range(t0, t1, freq='min', inclusive='left')
+        event_mask = pd.Series(False, index=idx)
+        for e in items:
+            event_mask.loc[(event_mask.index >= e['start']) & (event_mask.index < e['end'])] = True
+        daily_min = sum((e['end'] - e['start']).total_seconds() / 60 for e in items)
+        base_evidence = r.get('evidence_mask')
+        if isinstance(base_evidence, pd.Series) and len(base_evidence):
+            base_evidence = base_evidence.reindex(idx, fill_value=False).astype(bool)
+            known_mask = base_evidence | event_mask
+            r['unknown_h'] = max(0.0, (total_min - int(known_mask.sum())) / 60)
+            r['uptime_h'] = max(0.0, total_h - daily_min / 60 - r['unknown_h'])
+        else:
+            r['unknown_h'] = 0.0
+            r['uptime_h'] = max(0.0, total_h - daily_min / 60)
+        r['events'] = [{'start': e['start'], 'end': e['end'],
+                        'dur_min': (e['end']-e['start']).total_seconds()/60,
+                        'source': e['source'], 'evidence': e['evidence']} for e in items]
+        r['down_min'] = daily_min
+        r['down_h'] = daily_min / 60
+        r['down_pct'] = daily_min / total_min * 100 if total_min else 0.0
+        r['calc_down_pct'] = r['down_pct']
+        r['down_mask'] = event_mask
+        if event_mask.iloc[-1]:
+            r['state_end'] = 'Stopped'
+        r['mode'] = 'Daily Surveillance Summary explicit events / status fallback'
+        r['notes'] = list(r.get('notes', [])) + [
+            'Downtime derived from Daily Surveillance Summary evidence in the Weekly MD; explicit Shutdown Events rows take precedence over daily status-only fallback.'
+        ]
+        applied.extend({'Well': r['well'], 'From': e['start'], 'To': e['end'],
+                        'Duration (h)': round((e['end']-e['start']).total_seconds()/3600, 3),
+                        'Evidence': e['evidence']} for e in items)
+    return applied, conflicts
 
 # Legacy workbook reader retained for older locally generated workbooks only.
 def load_daily_events(path,t0,t1):

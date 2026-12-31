@@ -317,8 +317,10 @@ def build_report(ctx, out_path):
     _heading(doc, "Downtime Events", 13, page_break=True, space_before=0)
     if ctx["events"]:
         ev_rows = [[e["well"], e["lift"], e["start"], e["end"], f"{e['dur_h']:.2f}", e["note"]] for e in ctx["events"][:80]]
-        _table(doc, ["Well", "Type", "Stop", "Restart", "Duration (h)", "Engineering comment"],
-               [4.0, 1.8, 3.6, 3.6, 2.4, 10.0], ev_rows, size=8.5, align_center=(1, 2, 3, 4))
+        _table(doc, ["Well", "Type", "Stop", "Restart", "Duration (h)", "Evidence source", "Engineering comment"],
+               [3.5, 1.5, 3.0, 3.0, 2.2, 4.2, 7.0],
+               [[e["well"], e["lift"], e["start"], e["end"], f'{e["dur_h"]:.2f}', e.get("source", "ForeSite"), e["note"]]
+                for e in ctx["events"][:80]], size=8, align_center=(1, 2, 3, 4))
         if len(ctx["events"]) > 80:
             _para(doc, f"{len(ctx['events']) - 80} more events are listed in the check file.", size=8, italic=True, color=GREY)
     else:
