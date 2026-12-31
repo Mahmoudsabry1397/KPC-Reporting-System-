@@ -119,13 +119,17 @@ def build_evidence(results, chat, test_info, quality_rows, daily_conflicts, t0, 
     for item in quality_rows or []:
         issue = str(item.get("issue", ""))
         classification = item.get("classification", "Data quality")
-        # Preserve a specific power-telemetry category when the channel-quality
-        # detector already identified missing electrical parameters.
-        if re.search(r"\bpower\b", issue, re.I) and re.search(r"unavailable|missing|not available", issue, re.I):
-            classification = "Power telemetry issue"
+        # Keep the original quality classification and add a second, more
+        # specific power-channel evidence row when applicable. These are
+        # complementary labels, not mutually exclusive categories.
         add(item.get("well"), classification,
             "ForeSite channel coverage / quality checks", "", "Medium",
             item.get("impact", ""), issue)
+        if re.search(r"\bpower\b", issue, re.I) and re.search(r"unavailable|missing|not available", issue, re.I):
+            add(item.get("well"), "Power telemetry issue",
+                "ForeSite channel coverage / quality checks", "", "Medium",
+                "Electrical telemetry quality; not proof of shutdown.",
+                issue)
 
     # Daily-summary disagreements must be visible rather than silently overridden.
     for item in daily_conflicts or []:
