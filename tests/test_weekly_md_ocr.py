@@ -113,3 +113,60 @@ def test_daily_fleet_counts_mark_unlisted_wells_running(tmp_path):
     apply_md_events(str(md_path), results, t0, t1)
     assert results[1]['down_pct'] == 0
     assert results[1]['uptime_h'] == 48
+
+
+
+def test_whatsapp_restart_then_stop_subtracts_running_interval_across_midnight(tmp_path):
+    from tool.daily_summary import _whatsapp_running_intervals, _subtract_running_intervals
+    md = """## December 26, 2026
+
+[10:54 PM] **You:** BERENICE-17 | ESP
+The well has restarted twice before being stopped again.
+
+[11:47 PM] **You:**
+> _The well has restarted twice before being stopped again._
+* The well has restarted again.
+
+## December 27, 2026
+
+[12:45 AM] **You:**
+> _The well has restarted again._
+* The well stopped again.
+"""
+    t0 = pd.Timestamp("2026-12-26 06:00")
+    t1 = pd.Timestamp("2026-12-28 06:00")
+    runs = _whatsapp_running_intervals(md, t0, t1)
+    assert len(runs) == 1
+    assert runs[0]["key"] == "BERENICE17"
+    assert runs[0]["start"] == pd.Timestamp("2026-12-26 23:47")
+    assert runs[0]["end"] == pd.Timestamp("2026-12-27 00:45")
+    daily = [{
+        "well": "BERENICE-17", "key": "BERENICE17",
+        "start": pd.Timestamp("2026-12-26 06:00"),
+        "end": pd.Timestamp("2026-12-27 06:00"),
+        "source": "Weekly MD", "evidence": "Stopped Wells daily list",
+    }]
+    down = _subtract_running_intervals(daily, runs)
+    assert sum((e["end"] - e["start"]).total_seconds() for e in down) == 23 * 3600 + 2 * 60
+
+
+def test_daily_fleet_inference_does_not_require_foreSite_count_to_equal_tracked_count(tmp_path):
+    from tool.daily_summary import apply_md_events
+    md_path = tmp_path / "weekly.md"
+    md_path.write_text(
+        "(21-Dec-2026 6 AM) to (22-Dec-2026 6 AM)\\n"
+        "Total Wells Tracked: 31\\nRunning: 27\\nStopped: 3\\nMiscommunication: 1\\n"
+        "Stopped Wells (3):\\n- BERENICE-17, NU-17, MENES-31\\n"
+        "Miscommunication Wells (1):\\n* Lithum-1X\\n",
+        encoding="utf-8",
+    )
+    t0, t1 = pd.Timestamp("2026-12-21 06:00"), pd.Timestamp("2026-12-22 06:00")
+    results = [
+        {"well": "MENES-31", "key": "MENES31", "state_end": "Unknown", "down_min": 0,
+         "down_h": 0, "down_pct": 0, "calc_down_pct": 0, "events": [], "notes": []},
+        {"well": "NU-16", "key": "NU16", "state_end": "Unknown", "down_min": 60,
+         "down_h": 1, "down_pct": 4.1667, "calc_down_pct": 4.1667, "events": [], "notes": []},
+    ]
+    apply_md_events(str(md_path), results, t0, t1)
+    assert results[1]["down_pct"] == 0
+    assert results[1]["uptime_h"] == 24
