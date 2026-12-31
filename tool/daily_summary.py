@@ -154,8 +154,11 @@ def _whatsapp_running_intervals(content, t0, t1):
         if not active_well:
             continue
         key = wkey(active_well)
-        restarted = bool(re.search(r'\b(?:well\s+)?(?:has\s+)?restarted(?:\s+again)?\b|\breturned\s+to\s+running\s+status\b', body, re.I))
-        stopped = bool(re.search(r'\b(?:the\s+)?well\s+(?:has\s+)?stopped\s+again\b|\bwell\s+has\s+stopped\b', body, re.I))
+        # Ignore quoted historical text: WhatsApp exports repeat quoted messages
+        # inside replies, but only the newly authored lines define this transition.
+        state_text = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith(">"))
+        restarted = bool(re.search(r'\b(?:well\s+)?(?:has\s+)?restarted(?:\s+again)?\b|\breturned\s+to\s+running\s+status\b', state_text, re.I))
+        stopped = bool(re.search(r'\b(?:the\s+)?well\s+(?:has\s+)?stopped\s+again\b|\bwell\s+has\s+stopped\b', state_text, re.I))
         if restarted and not stopped:
             opened[key] = (active_well, ts)
         elif stopped and key in opened:
