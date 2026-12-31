@@ -118,7 +118,6 @@ def _daily_text_events(content, t0, t1):
             names.extend(x.strip() for x in re.split(r',|;|\band\b',line,flags=re.I) if x.strip())
         for well in names:
             well=re.sub(r'\s+',' ',well).strip(' -•')
-            # Daily summaries may append an operational reason in parentheses.
             well=re.sub(r'\s*\([^)]*\)\s*
                 out.append({'well':well,'key':wkey(well),'start':max(a,t0),'end':min(b,t1),
                             'source':'Weekly MD - Daily Surveillance Summary text',
@@ -327,7 +326,6 @@ def apply_md_events(path, results, t0, t1, log_fn=None):
             if None in (tracked, running, stopped, comm) or tracked != running + stopped + comm:
                 continue
             sm = re.search(r'Stopped\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:Miscommunication\s+Wells|$)', block, re.I | re.S)
-            # Stop at the next WhatsApp message header; don't absorb the conversation as well names.
             mm = re.search(r'Miscommunication\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?=^\s*\[\d{1,2}/\d{1,2}/\d{2,4},|\Z)', block, re.I | re.S | re.M)
             def names(m):
                 if not m: return set()
