@@ -74,8 +74,8 @@ st.write("Upload the week's files, press **Generate report**, then download the 
 if sync:
     st.caption("Team storage is ON: pump reports, dynamometer cards and the wells list are saved for the whole team.")
 else:
-    st.warning("Team storage is not configured: uploaded pump reports and dynamometer cards are used for this "
-               "report only and are not remembered for next week.")
+    st.warning("Team storage is not configured: uploaded pump reports, dynamometer cards and the historical chat archive "
+               "are not retained between sessions. Upload the historical archive again for each run, or configure team storage.")
 
 st.subheader("1. Weekly data")
 XL = ["csv", "xlsx", "xlsm"]
@@ -84,10 +84,12 @@ esp_files = st.file_uploader("ESP data from Foresite (Excel or CSV; every sheet 
 rrl_files = st.file_uploader("RRL data from Foresite (Excel or CSV)", accept_multiple_files=True, type=XL, key="rrl")
 nf_files = st.file_uploader("NF data from Foresite (Excel or CSV)", accept_multiple_files=True, type=XL, key="nf")
 test_file = st.file_uploader("Well test sheet (Excel)", type=["xlsx", "xlsm"], key="test")
-chat_file = st.file_uploader("WhatsApp chat export for the week (.txt)", type=["txt"], key="chat")
+st.caption("Upload the complete historical WhatsApp export once. It is retained in team storage when GitHub team storage is enabled. Then upload the current week's extracted chat each reporting cycle.")
+history_chat_file = st.file_uploader("Historical WhatsApp chat archive - upload once (.txt)", type=["txt"], key="chat_history")
+chat_files = st.file_uploader("Weekly WhatsApp chat export(s) (.txt)", accept_multiple_files=True, type=["txt"], key="chat_weekly")
 weekly = [(f, "ESP__") for f in (esp_files or [])] + [(f, "RRL__") for f in (rrl_files or [])] + \
          [(f, "NF__") for f in (nf_files or [])] + ([(test_file, "TEST__")] if test_file else []) + \
-         ([(chat_file, "")] if chat_file else [])
+         [(f, "WEEKLY_CHAT__") for f in (chat_files or [])]
 have_data = bool(esp_files or rrl_files or nf_files)
 
 st.subheader("2. Optional files")
@@ -107,10 +109,11 @@ with st.expander("Settings files (optional) - use these instead of the stored ve
     up_master = st.file_uploader("wells_master.xlsx", type=["xlsx"], key="master")
     up_curves = st.file_uploader("pump_curves.xlsx", type=["xlsx"], key="curves")
 
-if weekly:
+if weekly or history_chat_file:
     st.write("Files selected: " + ", ".join(f"{lab or 'chat'}: {n}" for lab, n in (
         ("ESP", len(esp_files or [])), ("RRL", len(rrl_files or [])), ("NF", len(nf_files or [])),
-        ("well test", 1 if test_file else 0), ("chat", 1 if chat_file else 0))))
+        ("well test", 1 if test_file else 0), ("weekly chat", len(chat_files or [])),
+        ("historical archive", 1 if history_chat_file else 0))))
 
 if st.button("Generate report", type="primary", disabled=not have_data):
     logs, result, notes = [], None, []
@@ -126,6 +129,13 @@ if st.button("Generate report", type="primary", disabled=not have_data):
                     logs.append(f"Team storage: {n} stored file(s) loaded")
                 elif os.path.isdir(os.path.join(BASE, "data")):
                     shutil.copytree(os.path.join(BASE, "data"), data, dirs_exist_ok=True)
+                before = store.snapshot(data)
+                if history_chat_file is not None:
+                    history_path = os.path.join(data, "chat_history", "master.txt")
+                    os.makedirs(os.path.dirname(history_path), exist_ok=True)
+                    with open(history_path, "wb") as fh:
+                        fh.write(history_chat_file.getbuffer())
+                    logs.append("Historical WhatsApp archive uploaded and saved for this run.")
                 for f, prefix in weekly + [(x, "") for x in list(pdfs or []) + list(dynas or [])]:
                     with open(os.path.join(inp, prefix + os.path.basename(f.name)), "wb") as fh:
                         fh.write(f.getbuffer())
@@ -136,7 +146,6 @@ if st.button("Generate report", type="primary", disabled=not have_data):
                         os.makedirs(os.path.dirname(dest), exist_ok=True)
                         with open(dest, "wb") as fh:
                             fh.write(up.getbuffer())
-                before = store.snapshot(data)
                 with LOCK:
                     paths = tool_main.main(inp, out, sett, logs.append, data)
                 if paths:

@@ -136,8 +136,26 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     tests = read_tests(files["test"][0]) if files["test"] else None
     if tests is not None:
         log(f"Well test sheet: {len(tests)} tests read")
-    chat = read_chat(files["chat"][0]) if files["chat"] else []
-    log(f"Chat: {len(chat)} messages read")
+    chat = []
+    for chat_path in files["chat"]:
+        parsed = read_chat(chat_path)
+        chat.extend(parsed)
+        log(f"Weekly chat export: {os.path.basename(chat_path)} ({len(parsed)} messages)")
+    historical_chat = os.path.join(DATA, "chat_history", "master.txt")
+    if os.path.exists(historical_chat):
+        parsed = read_chat(historical_chat)
+        chat.extend(parsed)
+        log(f"Stored historical chat archive: {len(parsed)} messages")
+    # De-duplicate overlapping exports (e.g. master archive + weekly extract).
+    seen_chat = set()
+    unique_chat = []
+    for msg in sorted(chat, key=lambda m: m["ts"]):
+        sig = (msg["ts"], msg["sender"], msg["text"])
+        if sig not in seen_chat:
+            seen_chat.add(sig)
+            unique_chat.append(msg)
+    chat = unique_chat
+    log(f"Combined chat history: {len(chat)} unique messages read")
 
     well_lift = {w: lift for lift, d in wells.items() for w in d}
     data_master = os.path.join(DATA, "settings", "wells_master.xlsx")
@@ -174,9 +192,14 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         test_key = wkey(alias) if alias else k
         t = an.select_test(tests, test_key, t0, t1, rules)
         history = an.select_test_history(tests, test_key, t1, 4) if r["lift"] == "ESP" else []
+        history_chart = None
+        if r["lift"] == "ESP" and history:
+            history_chart = os.path.join(tmp, f"{k}_production_history.png")
+            ch.production_history_chart(history, r["well"], history_chart)
         o = r["override"] or {}
         msgs = sorted(per_chat.get(k, []), key=lambda m: m["ts"])
-        tagged = [m for m in msgs if m["tag_wells"]]
+        weekly_msgs = [m for m in msgs if t0 <= m["ts"] < t1]
+        tagged = [m for m in weekly_msgs if m["tag_wells"]]
         rec = pump_recs.get(k) if r["lift"] == "ESP" else None
         pump_info, calc_cls = None, None
         if rec and not rec.get("incomplete"):
@@ -217,8 +240,13 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
             for i, bl in enumerate(pp.pump_bullets(rec, pump_info["a"], pump_info["weekly"])):
                 bullets.insert(pos + i, bl)
         if o.get("Extra comment"):
-            bullets.append(str(o["Extra comment"]))
+            bullets.append(professional_comment(o["Extra comment"]))
         obs_msg = next((m for m in reversed(tagged) if m["obs"]), None)
+        if obs_msg:
+            for statement in obs_msg["obs"][:3]:
+                cleaned = professional_comment(statement)
+                if cleaned and cleaned not in bullets:
+                    bullets.append(cleaned)
         rec_msgs = [m for m in reversed(tagged) if m["recs"]]
         recs, recs_date = [], ""
         for m in rec_msgs:
@@ -229,12 +257,13 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         use_chat = bool(rules.get("include_chat_comments", True))
         row = {
             "well": r["well"], "lift": r["lift"], "down_pct": r["down_pct"], "state_end": r["state_end"],
+            "down_h": r["down_h"], "uptime_h": r["uptime_h"], "unknown_h": r["unknown_h"],
             "oil": "" if not t or pd.isna(t["oil"]) else f"{t['oil']:.0f}",
             "gas": an.fmt_gas(t["gas"]) if t else "-",
             "bsw": "" if not t or pd.isna(t["bsw"]) else (f"{t['bsw']:.0f}" if t["bsw"] >= 10 else f"{t['bsw']:.1f}"),
             "op_point": op, "test_date": short(t["date"]) if t else "-",
             "status_text": status_note or "Stopped", "status_note": status_note, "bullets": bullets,
-            "pump": pump_info, "production_history": history,
+            "pump": pump_info, "production_history": history, "history_chart": history_chart,
             "dyna": dy.pick(DATA, k, dyna_saved.get(k, []), today, num(rules["dyna_old_days"], 14)) if r["lift"] == "RRL" else None,
             "obs": [x for x in obs_msg["obs"] if not (x.endswith(":") and len(x) < 70)] if (use_chat and obs_msg) else [], "obs_date": short(obs_msg["ts"]) if obs_msg else "",
             "recs": recs if use_chat else [], "recs_date": recs_date, "chart": os.path.join(tmp, f"{k}.png") if r["has_data"] else None,
@@ -307,11 +336,6 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     oor = [f"{x['well']} ({x['op_point']})" for x in rows if x["pump"] and x["pump"]["a"]["cls"] not in (None, "In range")]
     if oor:
         exc.append("Operating point outside the middle of the pump range: " + ", ".join(oor) + ".")
-    stale = [x["well"] for x in rows if x["pump"] and x["pump"]["age"] is not None
-             and x["pump"]["age"] > num(rules["pump_report_old_days"], 180)]
-    if stale:
-        exc.append(f"ESP analysis report older than {num(rules['pump_report_old_days'], 180):.0f} days (re-run in ForeSite): "
-                   + ", ".join(stale) + ".")
     if dyna_unmatched:
         exc.append("Dynacard files not matched to an RRL well (put the well name in the file name): "
                    + ", ".join(dyna_unmatched) + ".")
@@ -319,30 +343,59 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     for r in results:
         df = r["df"]
         if df is None or df.empty:
-            quality_rows.append({"well": r["well"], "issue": "No ForeSite telemetry received",
-                                 "classification": "Data availability", "impact": "Operating condition cannot be assessed from telemetry.",
-                                 "action": "Check communication and data acquisition."})
+            quality_rows.append({"well": r["well"], "issue": "No telemetry received",
+                                 "classification": "Data availability", "impact": "Well operating state cannot be established from the available export.",
+                                 "action": "Check communication, acquisition status and tag mapping."})
             continue
-        power_cols = [c for c in ("amps", "freq") if c in df and df[c].notna().any()]
-        if not power_cols:
-            quality_rows.append({"well": r["well"], "issue": "Motor current and frequency parameters unavailable",
-                                 "classification": "Data availability", "impact": "Electrical operating state cannot be confirmed from available power tags.",
-                                 "action": "Verify VSD/RTU communication and tag mapping; do not infer shutdown from missing tags."})
-        surface_cols = [c for c in ("thp", "csg", "fpress") if c in df and df[c].notna().any()]
-        if not surface_cols:
+        # Identify periods confirmed as running by the selected operating-state logic.
+        idx = pd.date_range(t0, t1, freq="min", inclusive="left")
+        running_mask = r.get("run_mask", pd.Series(False, index=idx)).reindex(idx, fill_value=False)
+        if r["state_end"] == "Unknown" and not running_mask.any():
+            running_mask[:] = False
+        # Only call a parameter a zero/stale issue when the well is independently classified as running.
+        for col in ("pip", "mtemp", "itemp", "dhp", "dht", "vib", "vibz"):
+            if col not in df:
+                continue
+            sig = an.step_series(df[col], idx)
+            run_samples = sig[running_mask.reindex(idx, fill_value=False)]
+            if len(run_samples) and (run_samples.notna().mean() < 0.5 or (run_samples.notna().any() and (run_samples.dropna() <= 0).mean() > 0.8)):
+                quality_rows.append({"well": r["well"], "issue": f"{col.upper()} sensor is zero or not updating while the well is running",
+                                     "classification": "Potential sensor / telemetry issue",
+                                     "impact": "The sensor trend is not reliable for assessing downhole operating conditions during confirmed running periods.",
+                                     "action": "Verify sensor health, signal scaling, RTU communication and ForeSite tag mapping."})
+        surface_cols = ("thp", "csg", "fpress")
+        surface_available = [c for c in surface_cols if c in df and df[c].notna().any()]
+        if not surface_available:
             quality_rows.append({"well": r["well"], "issue": "Surface pressure parameters unavailable",
-                                 "classification": "Data availability", "impact": "Surface pressure trend assessment is limited.",
-                                 "action": "Check surface sensor status and ForeSite tag mapping."})
-        sensor_cols = [c for c in ("pip", "mtemp", "itemp", "vib", "vibz", "dhp", "dht") if c in df and df[c].notna().any()]
-        zero_cols = [c for c in sensor_cols if (pd.to_numeric(df[c], errors="coerce").dropna() == 0).all()]
-        if zero_cols:
-            quality_rows.append({"well": r["well"], "issue": "Sensor parameter(s) continuously reporting zero: " + ", ".join(zero_cols),
-                                 "classification": "Potential sensor/data issue", "impact": "Values may be invalid and should not be interpreted as actual downhole conditions without verification.",
-                                 "action": "Validate sensor health, signal scaling, and channel mapping."})
+                                 "classification": "Data availability", "impact": "Surface pressure performance cannot be assessed for this well.",
+                                 "action": "Check surface transmitters, RTU inputs and ForeSite tag mapping."})
+        if r["lift"] == "ESP":
+            power_cols = [c for c in ("amps", "freq") if c in df and df[c].notna().any()]
+            if not power_cols:
+                issue = ("Power parameters unavailable / not updating while the well is running"
+                         if running_mask.any() else "Power parameters unavailable")
+                quality_rows.append({"well": r["well"], "issue": issue,
+                                     "classification": "Data availability", "impact": "Electrical operating condition is being assessed from vibration fallback where available; power trends cannot be reviewed.",
+                                     "action": "Restore motor current and frequency telemetry; verify VSD/RTU communication and tag mapping."})
+            else:
+                for col in power_cols:
+                    sig = an.step_series(df[col], idx)
+                    run_idx = running_mask.reindex(idx, fill_value=False)
+                    # stale / absent electrical samples during running windows
+                    if run_idx.any() and sig[run_idx].isna().mean() > 0.2:
+                        quality_rows.append({"well": r["well"], "issue": f"{col.upper()} not updated during confirmed running periods",
+                                             "classification": "Telemetry quality issue", "impact": "Power monitoring is incomplete while the well is classified as running.",
+                                             "action": "Check VSD communication, RTU polling and the corresponding ForeSite tag."})
 
     ctx = {"title": str(rules["report_title"]), "period": period, "prepared_by": str(rules["prepared_by"]),
            "assets": ASSETS, "tmp": tmp, "rows": rows, "counts": counts, "charts": charts, "events": ev_rows,
-           "recs": rec_rows, "exceptions": exc, "pump_old_days": num(rules["pump_report_old_days"], 180)}
+           "recs": rec_rows, "exceptions": exc, "quality": quality_rows,
+           "lift_summaries": {l: {"total": sum(1 for x in results if x["lift"] == l),
+                                  "running": sum(1 for x in results if x["lift"] == l and x["state_end"] == "Running"),
+                                  "stopped": sum(1 for x in results if x["lift"] == l and x["state_end"] == "Stopped"),
+                                  "unknown": sum(1 for x in results if x["lift"] == l and x["state_end"] == "Unknown"),
+                                  "downtime_h": sum(x["down_h"] for x in results if x["lift"] == l)}
+                             for l in ("ESP", "RRL", "NF")}}
     out_docx = os.path.join(OUTPUT, f"{rules['report_prefix']}_{t0.day}_{t0.strftime('%b')}_to_"
                                     f"{(t1 - pd.Timedelta(days=1)).day}_{(t1 - pd.Timedelta(days=1)).strftime('%b')}.docx")
     build_report(ctx, out_docx)

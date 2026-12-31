@@ -216,3 +216,31 @@ def pump_chart(rec, a, curve, path):
     fig.tight_layout()
     fig.savefig(path, dpi=110)
     plt.close(fig)
+
+
+def production_history_chart(history, well, path):
+    """Plot chronological well-test history as a production and water-cut trend."""
+    valid = [x for x in history if x.get("date") is not None]
+    fig, axes = plt.subplots(2, 1, figsize=(9.8, 3.6), sharex=True)
+    if not valid:
+        axes[0].text(0.5, 0.5, "No historical well-test data available", ha="center", va="center")
+        axes[0].set_axis_off(); axes[1].set_axis_off()
+    else:
+        dates = [x["date"] for x in valid]
+        for key, label, marker in (("oil", "Oil rate (BOPD)", "o"), ("liq", "Liquid rate (BFPD)", "s")):
+            vals = [float(x[key]) if x.get(key) is not None and pd.notna(x.get(key)) else np.nan for x in valid]
+            axes[0].plot(dates, vals, marker=marker, lw=1.6, ms=4, label=label)
+        axes[0].set_ylabel("Rate (bpd)", fontsize=8)
+        axes[0].legend(fontsize=7, frameon=False, ncol=2, loc="upper left")
+        axes[0].grid(alpha=0.25)
+        wc = [float(x["bsw"]) if x.get("bsw") is not None and pd.notna(x.get("bsw")) else np.nan for x in valid]
+        axes[1].plot(dates, wc, marker="o", lw=1.5, ms=4, label="Water cut (%)")
+        axes[1].set_ylabel("Water cut (%)", fontsize=8)
+        axes[1].grid(alpha=0.25)
+        axes[1].xaxis.set_major_formatter(mdates.DateFormatter("%d-%b-%y"))
+        axes[1].tick_params(axis="x", labelrotation=25, labelsize=7)
+        axes[1].set_xlabel("Well-test date", fontsize=8)
+    fig.suptitle(f"{well} | Production history trend", fontsize=10, fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    fig.savefig(path, dpi=130)
+    plt.close(fig)

@@ -21,41 +21,59 @@ PAGE_W, PAGE_H = 27.94, 21.59  # US Letter landscape (cm), same as the existing 
 
 # ------------------------------------------------------------------ cover
 def make_cover(assets, title, period, prepared_by, path):
-    fig = plt.figure(figsize=(11, 8.5), facecolor="#F4F7F9")
+    """Branded cover inspired by the supplied Weatherford / Khalda / ForeSite reference."""
+    fig = plt.figure(figsize=(11, 8.5), facecolor="#F5F7F8")
     ax = fig.add_axes([0, 0, 1, 1])
     bg = os.path.join(assets, "cover_bg.png")
     if os.path.exists(bg):
-        ax.imshow(mpimg.imread(bg), aspect="auto", extent=[0, 1, 0, 1], alpha=0.28)
+        ax.imshow(mpimg.imread(bg), aspect="auto", extent=[0, 1, 0, 1], alpha=0.34)
     ax.set_xlim(0, 1); ax.set_ylim(0, 1); ax.axis("off")
-    ax.add_patch(Rectangle((0, 0), 1, 1, color="#F7F9FB", alpha=0.68, lw=0))
-    ax.add_patch(Rectangle((0, 0.965), 1, 0.035, color="#1F5F7F", lw=0))
-    ax.add_patch(Rectangle((0, 0), 1, 0.018, color="#B01E1E", lw=0))
+    ax.add_patch(Rectangle((0, 0), 1, 1, color="#FFFFFF", alpha=0.48, lw=0))
+    ax.add_patch(Rectangle((0, 0.975), 1, 0.025, color="#1F5F7F", lw=0))
+    ax.add_patch(Rectangle((0, 0), 1, 0.012, color="#B51F32", lw=0))
 
     def logo(name, x, y, width, height):
         p = os.path.join(assets, name)
-        if not os.path.exists(p): return
-        im = mpimg.imread(p)
-        a = fig.add_axes([x, y, width, height])
-        a.imshow(im); a.axis("off")
+        if os.path.exists(p):
+            a = fig.add_axes([x, y, width, height])
+            a.imshow(mpimg.imread(p)); a.axis("off")
 
-    logo("logo_weatherford.png", 0.055, 0.83, 0.20, 0.09)
-    logo("logo_khalda.png", 0.755, 0.82, 0.19, 0.10)
-    ax.add_patch(FancyBboxPatch((0.10, 0.25), 0.80, 0.48,
-                                boxstyle="round,pad=0.012,rounding_size=0.018",
-                                fc="white", ec="#D5E0E7", lw=1.2, alpha=0.97))
-    logo("logo_foresite.png", 0.39, 0.615, 0.22, 0.075)
-    ax.text(0.5, 0.515, title, ha="center", va="center", fontsize=30,
-            fontweight="bold", color="#A51D2D", wrap=True)
-    ax.add_patch(Rectangle((0.28, 0.455), 0.44, 0.004, color="#1F5F7F", lw=0))
-    ax.text(0.5, 0.405, period, ha="center", va="center", fontsize=17,
+    logo("logo_weatherford.png", 0.035, 0.865, 0.19, 0.105)
+    logo("logo_khalda.png", 0.795, 0.855, 0.17, 0.115)
+    # Central ForeSite identity on a restrained white panel.
+    ax.add_patch(FancyBboxPatch((0.365, 0.675), 0.27, 0.105,
+                                boxstyle="round,pad=0.008,rounding_size=0.012",
+                                fc="white", ec="#B7C8D2", lw=1.2, alpha=0.97))
+    logo("logo_foresite.png", 0.385, 0.685, 0.23, 0.085)
+    ax.text(0.5, 0.595, title or "Weekly Report", ha="center", va="center",
+            fontsize=29, fontweight="bold", color="#A71930")
+    ax.text(0.5, 0.535, "PRODUCTION OPTIMIZATION PLATFORM", ha="center", va="center",
+            fontsize=9.5, color="#405B6B", fontweight="bold")
+
+    # Three linked report sections, echoing the reference cover's navigation ribbon.
+    labels = ["Wells Summary", "Downtime Analysis", "Recommended Actions"]
+    xs = [0.17, 0.405, 0.64]
+    colors = ["#17617F", "#287FA4", "#7D91A0"]
+    for x, label, color in zip(xs, labels, colors):
+        ax.add_patch(plt.Polygon([[x, 0.355], [x+0.045, 0.405], [x+0.19, 0.405],
+                                  [x+0.225, 0.355], [x+0.19, 0.305], [x+0.045, 0.305]],
+                                 closed=True, facecolor=color, edgecolor="white", lw=1.2, alpha=0.97))
+        ax.add_patch(FancyBboxPatch((x+0.055, 0.31), 0.155, 0.09,
+                                    boxstyle="round,pad=0.006,rounding_size=0.012",
+                                    fc="#FFFFFF", ec=color, lw=1.0, alpha=0.98))
+        ax.text(x+0.132, 0.355, label, ha="center", va="center",
+                fontsize=10, fontweight="bold", color="#193247", wrap=True)
+
+    ax.text(0.5, 0.225, period, ha="center", va="center", fontsize=14,
             fontweight="bold", color="#263746")
-    ax.text(0.5, 0.325, "WELL PERFORMANCE  |  PRODUCTION  |  SURVEILLANCE",
-            ha="center", va="center", fontsize=10, color="#506575", fontweight="bold")
-    ax.text(0.5, 0.17, f"Prepared by  {prepared_by}", ha="center", va="center",
-            fontsize=11, color="#263746", fontweight="bold")
-    ax.text(0.5, 0.105, "WEEKLY ENGINEERING REPORT", ha="center", va="center",
-            fontsize=9, color="#71808C")
-    fig.savefig(path, dpi=160, facecolor=fig.get_facecolor())
+    ax.add_patch(FancyBboxPatch((0.285, 0.105), 0.43, 0.075,
+                                boxstyle="round,pad=0.008,rounding_size=0.012",
+                                fc="#17617F", ec="#0D4B66", lw=1.0, alpha=0.98))
+    ax.text(0.5, 0.143, f"PREPARED BY  |  {prepared_by}", ha="center", va="center",
+            fontsize=8.2, fontweight="bold", color="white")
+    ax.text(0.5, 0.055, "WEEKLY WELL SURVEILLANCE & PRODUCTION REPORT",
+            ha="center", va="center", fontsize=8.5, color="#5D6F7B", fontweight="bold")
+    fig.savefig(path, dpi=180, facecolor=fig.get_facecolor())
     plt.close(fig)
 
 
@@ -324,6 +342,39 @@ def build_report(ctx, out_path):
     else:
         _para(doc, "No recommendations were available for this reporting period.")
 
+    # ---- Lift-type summary pages (one concise page per artificial / natural lift group)
+    summaries = ctx.get("lift_summaries", {})
+    for lift, label in (("ESP", "ESP Wells Summary"), ("RRL", "Rod Lift Wells Summary"), ("NF", "Natural Flow Wells Summary")):
+        data = summaries.get(lift, {})
+        if not data or not data.get("total"):
+            continue
+        _heading(doc, label, 16, page_break=True, space_before=0)
+        cards = doc.add_table(rows=1, cols=4)
+        cards.alignment = WD_TABLE_ALIGNMENT.CENTER
+        for i, (lab, val) in enumerate((("Total wells", data.get("total", 0)),
+                                        ("Running at period end", data.get("running", 0)),
+                                        ("Stopped at period end", data.get("stopped", 0)),
+                                        ("Unknown state", data.get("unknown", 0)))):
+            cell = cards.rows[0].cells[i]
+            _shade(cell, "EEF3F6")
+            cell.text = ""
+            para = cell.paragraphs[0]
+            para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            rr = para.add_run(f"{lab}\\n"); rr.bold = True; rr.font.size = Pt(9)
+            rr = para.add_run(str(val)); rr.bold = True; rr.font.size = Pt(18); rr.font.color.rgb = NAVY
+        _para(doc, f"Confirmed downtime recorded: {data.get('downtime_h', 0):.1f} hours across this lift group.",
+              size=10, bold=True, color=NAVY)
+        lift_rows = []
+        for w in rows:
+            if w["lift"] == lift:
+                lift_rows.append([w["well"], w["state_end"], f"{w['down_pct']:.1f}%",
+                                  f"{w.get('down_h', 0):.1f}", f"{w.get('unknown_h', 0):.1f}",
+                                  w["oil"] or "-", w["test_date"]])
+        _table(doc, ["Well", "End-of-period state", "Downtime", "Downtime (h)", "Unknown (h)", "Oil rate (BOPD)", "Latest test"],
+               [5.2, 3.6, 2.3, 2.5, 2.5, 3.7, 3.2], lift_rows, size=8.5, align_center=(1, 2, 3, 4, 5, 6))
+        _para(doc, "State and downtime are based on the available surveillance evidence; intervals without valid evidence are not confirmed as operating or stopped.",
+              size=8, italic=True, color=GREY)
+
     # ---- Well pages
     first = True
     for w in rows:
@@ -332,14 +383,6 @@ def build_report(ctx, out_path):
         _para(doc, "Production & Performance Analysis", size=11, bold=True, color=NAVY, after=2)
         for t in w["bullets"]:
             _bullet(doc, t, size=10)
-        if w["obs"]:
-            _para(doc, f"Engineering observations ({w['obs_date']}):", size=9, italic=True, color=GREY, after=0)
-            for t in w["obs"][:4]:
-                _bullet(doc, t, size=9, italic=True, color=GREY)
-        if w["recs"]:
-            _para(doc, f"Recommended actions ({w['recs_date']}):", size=9, italic=True, color=GREY, after=0)
-            for t in w["recs"][:2]:
-                _bullet(doc, t, size=9, italic=True, color=GREY)
         if w["chart"]:
             lab = _para(doc, "Weekly Trends", size=11, bold=True, color=NAVY, after=2)
             lab.paragraph_format.keep_with_next = True
@@ -363,27 +406,31 @@ def build_report(ctx, out_path):
             _kv_table(doc, pi["equip"], [5.2, 7.5, 5.5, 7.2])
             _para(doc, "", size=4, after=0)
             history = w.get("production_history", [])
-            _heading(doc, "Production History – Latest Available Well Tests", 11)
+            _heading(doc, "Production History Trend", 11)
+            if w.get("history_chart"):
+                hp = doc.add_paragraph()
+                hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                hp.add_run().add_picture(w["history_chart"], width=Cm(17.5))
             if history:
-                hrows = []
-                for ht in history:
-                    def hv(v, d=1):
-                        try:
-                            return "-" if v is None or np.isnan(float(v)) else f"{float(v):,.{d}f}"
-                        except (TypeError, ValueError):
-                            return "-"
-                    hrows.append([ht["date"].strftime("%d-%b-%Y"), hv(ht.get("liq"), 0),
-                                  hv(ht.get("oil"), 0), hv(ht.get("bsw"), 1),
-                                  hv(ht.get("gas"), 2), ht.get("remark", "")])
-                _table(doc, ["Test Date", "BFPD", "BOPD", "BS&W (%)", "Gas Rate", "Engineering Remarks"],
-                       [3.2, 2.4, 2.4, 2.6, 2.5, 13.8], hrows, size=8, align_center=(0, 1, 2, 3, 4))
+                latest = history[-1]
+                previous = history[-2] if len(history) > 1 else None
+                def _v(v, unit, digits=0):
+                    try:
+                        return "-" if v is None or np.isnan(float(v)) else f"{float(v):,.{digits}f} {unit}"
+                    except (TypeError, ValueError):
+                        return "-"
+                narrative = (f"Latest test on {latest['date']:%d-%b-%Y}: oil rate {_v(latest.get('oil'), 'BOPD')}, "
+                             f"liquid rate {_v(latest.get('liq'), 'BFPD')}, and water cut {_v(latest.get('bsw'), '%', 1)}.")
+                if previous:
+                    narrative += " " + latest.get("remark", "")
+                else:
+                    narrative += " Only one valid historical test is available, so a test-to-test trend cannot yet be established."
+                _para(doc, narrative, size=8.5, color=GREY)
             else:
                 _para(doc, "No historical well-test records were available for this ESP well.")
             pp2 = doc.add_paragraph()
             pp2.alignment = WD_ALIGN_PARAGRAPH.CENTER
             pp2.add_run().add_picture(pi["chart"], width=Cm(24))
             note = pi["foot"]
-            if pi["age"] is not None and pi["age"] > ctx.get("pump_old_days", 180):
-                note += f"  NOTE: this analysis is {pi['age']} days old - consider re-running it in ForeSite."
             _para(doc, note, size=8, italic=True, color=GREY)
     doc.save(out_path)

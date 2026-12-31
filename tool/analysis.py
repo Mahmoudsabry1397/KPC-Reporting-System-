@@ -55,31 +55,64 @@ def _live(df, col, thr, min_pts):
 
 # ------------------------------------------------------------------ downtime engines
 def downtime_esp(df, idx, rules):
-    """Confirm ESP downtime only when all usable electrical indicators are zero."""
-    thr_a, thr_f = num(rules["esp_amps_run_min"], 2), num(rules["esp_freq_run_min"], 1)
+    """ESP state: electrical tags take priority; vibration is the fallback when power is absent."""
+    thr_a = num(rules["esp_amps_run_min"], 2)
+    thr_f = num(rules["esp_freq_run_min"], 1)
+    vib_thr = 0.07
     minstop = num(rules["esp_min_stop_min"], 5)
     notes = []
-    if df.empty:
+    if df is None or df.empty:
         return None, "no data", notes
-    usable = []
-    if "amps" in df and _live(df, "amps", thr_a, 3):
-        usable.append(("amps", thr_a))
-    if "freq" in df and _live(df, "freq", thr_f, 3):
-        usable.append(("freq", thr_f))
-    if not usable:
-        notes.append("Usable motor current/frequency evidence is unavailable. Sensor and pressure readings alone do not confirm ESP downtime.")
-        return None, "insufficient electrical evidence", notes
-    signals = [step_series(df[col], idx) for col, _ in usable]
-    checks = [(sig <= thr) & sig.notna() for sig, (_, thr) in zip(signals, usable)]
-    down = pd.concat(checks, axis=1).all(axis=1)
-    down &= pd.concat([sig.notna() for sig in signals], axis=1).all(axis=1)
-    mode = "motor " + " + ".join(col for col, _ in usable)
-    if len(usable) == 1:
-        notes.append(f"Only {usable[0][0]} provided usable electrical evidence; verify against operating records.")
-    ev, keep, ignored = find_runs(down, minstop)
+
+    # Preserve zero values: zero electrical reading is evidence of a stopped ESP.
+    power = []
+    for col, thr in (("amps", thr_a), ("freq", thr_f)):
+        if col in df and df[col].notna().any():
+            power.append((col, step_series(df[col], idx), thr))
+
+    if power:
+        pvals = pd.concat([x[1].rename(x[0]) for x in power], axis=1)
+        # If at least one power tag is current, any non-zero operating indication means RUN.
+        # STOP is assigned only when all available power tags at that timestamp are zero/below threshold.
+        available = pvals.notna().any(axis=1)
+        running = pvals.gt(pd.Series({c: th for c, _, th in power}), axis="columns").any(axis=1)
+        down = available & ~running
+        mode = "power parameters (amps/frequency)"
+        # Use vibration only for periods with no valid power-tag sample.
+        no_power = ~available
+        evidence_mask = available.copy()
+        running_mask = available & running
+        vib_cols = [c for c in ("vib", "vibz") if c in df and df[c].notna().any()]
+        if vib_cols and no_power.any():
+            vib = pd.concat([step_series(df[c], idx).rename(c) for c in vib_cols], axis=1)
+            vib_valid = vib.notna().any(axis=1)
+            vib_run = vib.gt(vib_thr).any(axis=1)
+            vib_down = vib_valid & ~vib_run
+            down = down | (no_power & vib_down)
+            evidence_mask = evidence_mask | (no_power & vib_valid)
+            running_mask = running_mask | (no_power & vib_valid & vib_run)
+            if (no_power & vib_valid).any():
+                mode += " with vibration fallback"
+        elif no_power.any():
+            notes.append("Power tags are missing for part of the reporting period and no usable vibration fallback exists; those intervals are unclassified.")
+    else:
+        vib_cols = [c for c in ("vib", "vibz") if c in df and df[c].notna().any()]
+        if not vib_cols:
+            notes.append("Power parameters and vibration readings are unavailable; downtime cannot be confirmed.")
+            return None, "insufficient power/sensor evidence", notes
+        vib = pd.concat([step_series(df[c], idx).rename(c) for c in vib_cols], axis=1)
+        valid = vib.notna().any(axis=1)
+        running = vib.gt(vib_thr).any(axis=1)
+        down = valid & ~running
+        evidence_mask = valid
+        running_mask = valid & running
+        mode = "vibration fallback (>0.07 running; zero/low stopped)"
+        notes.append("Power parameters unavailable; ESP state inferred from vibration using 0.07 as the running threshold.")
+
+    ev, keep, ignored = find_runs(down.fillna(False), minstop)
     if ignored:
-        notes.append(f"{ignored} stop(s) shorter than {minstop:g} min ignored.")
-    return (ev, keep), mode, notes
+        notes.append(f"{ignored} stop interval(s) shorter than {minstop:g} min ignored.")
+    return (ev, keep, running_mask, evidence_mask), mode, notes
 
 
 def downtime_rrl(df, idx, rules):
@@ -244,12 +277,24 @@ def analyse_well(name, lift, df, t0, t1, rules, master, ovr):
         res, mode, notes = engine(df, idx, rules)
         r["mode"], r["notes"] = mode, notes
         if res:
-            ev, keep = res
+            ev, keep = res[0], res[1]
             r["events"] = ev
             r["down_min"] = float(keep.sum())
-            r["state_end"] = "Stopped" if bool(keep.iloc[-1]) else "Running"
+            r["down_mask"] = keep
+            if len(res) >= 4:
+                run_mask, evidence_mask = res[2], res[3]
+                r["run_mask"], r["evidence_mask"] = run_mask, evidence_mask
+                if not bool(evidence_mask.iloc[-1]):
+                    r["state_end"] = "Unknown"
+                else:
+                    r["state_end"] = "Running" if bool(run_mask.iloc[-1]) else "Stopped"
+            else:
+                r["state_end"] = "Stopped" if bool(keep.iloc[-1]) else "Running"
+                r["run_mask"] = ~keep
+                r["evidence_mask"] = pd.Series(True, index=idx)
         else:
             r["state_end"] = "Unknown"
+            r["down_mask"] = pd.Series(False, index=idx)
     else:
         r["mode"] = "no data"
         r["state_end"] = "Unknown"
@@ -272,8 +317,20 @@ def analyse_well(name, lift, df, t0, t1, rules, master, ovr):
             if r["down_pct"] >= 99:
                 r["state_end"] = "Stopped"
     r["down_h"] = r["down_min"] / 60
-    r["unknown_h"] = (total / 60) if r["state_end"] == "Unknown" else 0.0
-    r["uptime_h"] = max(0.0, total / 60 - r["down_h"] - r["unknown_h"])
+    if o and o.get("Downtime %") not in (None, ""):
+        # An approved manual override provides a complete reporting-period allocation.
+        r["unknown_h"] = 0.0
+        r["uptime_h"] = max(0.0, total / 60 - r["down_h"])
+    elif "evidence_mask" in r:
+        known_min = int(r["evidence_mask"].sum())
+        r["unknown_h"] = max(0.0, (total - known_min) / 60)
+        r["uptime_h"] = max(0.0, known_min / 60 - r["down_h"])
+    elif r["state_end"] == "Unknown":
+        r["unknown_h"] = total / 60
+        r["uptime_h"] = 0.0
+    else:
+        r["unknown_h"] = 0.0
+        r["uptime_h"] = max(0.0, total / 60 - r["down_h"])
     r["bullets"] = draft_bullets(r, rules, master)
     return r
 
@@ -351,8 +408,6 @@ def link_chat(msgs, wells, t0, t1):
     events = []
     kw = re.compile(r"stopp|shut|trip|restart|started|back to normal|w/o|workover|communication|restored|idle", re.I)
     for m in msgs:
-        if not (t0 <= m["ts"] < t1 + pd.Timedelta(days=1)):
-            continue
         tagged = {wkey(w) for w in m["tag_wells"]}
         hits = set(k for k, p in pats.items() if p and p.search(m["text"]))
         if tagged:

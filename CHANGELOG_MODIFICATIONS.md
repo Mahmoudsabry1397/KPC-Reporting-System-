@@ -20,3 +20,18 @@
 
 ## Important operational limitation
 The downtime logic has been made more conservative to avoid false shutdowns from missing or conflicting signals. Final validation of downtime hours, event timestamps, and channel mapping still requires representative weekly ForeSite exports and the corresponding well-test / event records. Missing telemetry is reported as unknown / data availability issue, not as confirmed downtime.
+
+
+## Follow-up revision — 31 Dec 2026
+
+- Reworked the cover to follow the supplied Weatherford / Khalda / ForeSite visual reference, with a branded header, ForeSite identity, three report-section ribbons, reporting period and prepared-by panel.
+- Replaced ESP downtime classification with the requested hierarchy: use available motor current / frequency first; classify zero electrical readings as stopped and non-zero operating readings as running. Where electrical telemetry is unavailable for an interval, use vibration as a fallback with 0.07 as the running threshold.
+- Added explicit evidence masks so intervals without usable power or vibration evidence remain unknown rather than being counted as uptime. Uptime, confirmed downtime and unknown hours are allocated separately.
+- Added full-history chat archive ingestion alongside multiple weekly chat exports. Overlapping messages are deduplicated. Historical messages can support event-context review; only weekly messages feed current-week observations / recommendations.
+- Added Streamlit upload controls for one historical chat archive and multiple weekly chat exports. The archive is retained in the separate team-storage repository when GitHub team storage is configured; without that storage, upload the archive again in later sessions.
+- Reworked ESP production history into an oil / liquid rate and water-cut trend chart with one narrative assessment rather than a test-history table.
+- Added one-page lift-group summaries for ESP, RRL and NF before the individual well pages.
+- Removed the ESP analysis age warning and the stale-analysis exception from the report.
+- Updated data-quality checks to flag sensor values that are zero / not updating during confirmed running intervals, unavailable surface pressure parameters, and unavailable or stale power telemetry during running intervals.
+
+Validation performed: Python syntax compilation passed; synthetic ESP vibration-fallback and electrical-primary cases each detected a 10-minute stopped interval correctly; cover image, production-history trend and sample Word report rendered successfully. Actual weekly exports and chat archives are still required to validate well-by-well results before operational use.

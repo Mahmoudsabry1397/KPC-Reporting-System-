@@ -30,7 +30,7 @@ def changed_files(before, after):
 
 
 class GitHubSync:
-    MUTABLE = ("settings/wells_master.xlsx",)  # files that may be overwritten; everything else is create-only
+    MUTABLE = ("settings/wells_master.xlsx", "chat_history/master.txt")  # files that may be overwritten; everything else is create-only
 
     def __init__(self, repo, token, branch="main", session=None):
         import requests
