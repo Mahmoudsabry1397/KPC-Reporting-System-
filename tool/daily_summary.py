@@ -558,7 +558,10 @@ def apply_daily_events(path,results,t0,t1):
         if not active_well:
             continue
         key = wkey(active_well)
-        if restarted:
+        # WhatsApp quoted-message exports repeat the earlier restart text inside
+        # the later stop message. If both phrases occur together, preserve the
+        # already-open restart time rather than resetting it to the stop message.
+        if restarted and not stopped:
             open_runs[key] = (active_well, ts)
         if stopped and key in open_runs:
             name, start = open_runs.pop(key)
