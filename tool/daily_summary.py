@@ -254,40 +254,55 @@ def apply_md_events(path, results, t0, t1, log_fn=None):
     content = Path(path).read_text(encoding='utf-8', errors='ignore')
     reported_runs = _whatsapp_running_intervals(content, t0, t1)
 
-    # A daily Stopped Wells list is coarse 24-hour status evidence, not an
-    # exact shutdown timeline. If WhatsApp confirms a restart/stop interval
-    # for the same well, the daily list cannot reconstruct the remaining
-    # weekly uptime. Do not let that coarse fallback overwrite ForeSite's
-    # measured downtime; retain the calculated value and flag reconciliation.
-    ambiguous_status_keys = {
-        run['key'] for run in reported_runs
-        if any(e['key'] == run['key'] and
-               e['source'] == 'Weekly MD - Daily Surveillance Summary text'
-               for e in events)
-        and not any(e['key'] == run['key'] and
-                    e.get('event_type') == 'explicit_shutdown'
-                    for e in events)
-    }
-    held_events = [e for e in events if e['key'] in ambiguous_status_keys
-                   and e['source'] == 'Weekly MD - Daily Surveillance Summary text']
+    # Daily Stopped Wells lists provide coarse daily status, not precise event
+    # boundaries. Apply them as downtime only when they cover the complete
+    # reporting window (e.g. a well listed as stopped in every daily summary).
+    # For partial-week appearances, retain the independently calculated
+    # ForeSite downtime and expose a reconciliation conflict instead of
+    # converting one daily status snapshot into 24 hours of downtime.
+    status_by_key = {}
+    for event in events:
+        if event.get('source') == 'Weekly MD - Daily Surveillance Summary text':
+            status_by_key.setdefault(event['key'], []).append(event)
+
+    expected_seconds = max((t1 - t0).total_seconds(), 1)
+    held_status_keys = set()
+    for key, items in status_by_key.items():
+        intervals = sorted((pd.Timestamp(e['start']), pd.Timestamp(e['end'])) for e in items)
+        covered = 0.0
+        cursor = None
+        for a, b in intervals:
+            if cursor is None or a > cursor:
+                covered += max(0.0, (b - a).total_seconds())
+                cursor = b
+            elif b > cursor:
+                covered += (b - cursor).total_seconds()
+                cursor = b
+        if covered < expected_seconds - 60:
+            held_status_keys.add(key)
+
+    held_events = [e for e in events
+                   if e['key'] in held_status_keys
+                   and e.get('source') == 'Weekly MD - Daily Surveillance Summary text']
     events_to_apply = [e for e in events if e not in held_events]
     applied, conflicts = _apply_events(events_to_apply, results, t0, t1)
     for r in results:
-        if r['key'] in ambiguous_status_keys:
-            estimated = sum((e['end'] - e['start']).total_seconds()
-                            for e in held_events if e['key'] == r['key'])
+        if r['key'] in held_status_keys:
+            held = [e for e in held_events if e['key'] == r['key']]
+            estimated = sum((e['end'] - e['start']).total_seconds() for e in held)
             conflicts.append({
                 'well': r['well'],
-                'daily_pct': estimated / max((t1-t0).total_seconds(), 1) * 100,
+                'daily_pct': estimated / expected_seconds * 100,
                 'foresite_pct': r.get('calc_down_pct', r.get('down_pct')),
-                'review': ('Daily status lists this well as stopped, but WhatsApp confirms '
-                           'an intermittent running interval. Daily snapshots do not define '
-                           'the remaining stop boundaries; ForeSite-calculated downtime was '
-                           'retained instead of fabricating a full-day event timeline.')
+                'review': ('Daily status lists this well as stopped for only part of the reporting '
+                           'window. The daily snapshot does not establish exact stop/restart '
+                           'boundaries for the remaining period; ForeSite-calculated downtime '
+                           'was retained instead of treating the entire daily window as a '
+                           'verified shutdown event.')
             })
             r['notes'] = list(r.get('notes', [])) + [
-                'Daily stopped status conflicts with a timestamped WhatsApp restart/stop sequence. '
-                'ForeSite downtime was retained pending exact Shutdown Events timestamps.'
+                'Partial-week Daily Stopped Wells status is retained as supporting evidence only. '
+                'ForeSite-calculated downtime was retained pending exact Shutdown Events timestamps.'
             ]
 
     # When a daily summary gives a complete, internally consistent fleet count
