@@ -124,9 +124,83 @@ def _daily_text_events(content, t0, t1):
                             'evidence':'Listed under Stopped Wells for the daily 6 AM-to-6 AM reporting window.'})
     return [e for e in out if e['end']>e['start']]
 
+
+def _whatsapp_running_intervals(content, t0, t1):
+    """Extract explicitly timestamped restart-to-stop intervals from WhatsApp MD."""
+    headings = list(re.finditer(r'^##\s+(.+?)\s*$', content, re.M))
+    header = re.compile(r'^\[(\d{1,2}:\d{2}\s*[AP]M)\]\s*(.*)$', re.M)
+    messages = []
+    for i, heading in enumerate(headings):
+        try:
+            day = pd.Timestamp(pd.to_datetime(heading.group(1), errors='raise')).normalize()
+        except Exception:
+            continue
+        section_end = headings[i + 1].start() if i + 1 < len(headings) else len(content)
+        section = content[heading.end():section_end]
+        matches = list(header.finditer(section))
+        for j, match in enumerate(matches):
+            try:
+                ts = pd.Timestamp(pd.to_datetime(f"{day.date()} {match.group(1)}", errors='raise'))
+            except Exception:
+                continue
+            message_end = matches[j + 1].start() if j + 1 < len(matches) else len(section)
+            messages.append((ts, section[match.start():message_end]))
+    messages.sort(key=lambda item: item[0])
+    active_well, opened, runs = None, {}, []
+    for ts, body in messages:
+        named = re.findall(r'\b([A-Z][A-Z0-9]*(?:-[A-Z0-9]+){1,4})\s*\|\s*(?:ESP|RRL|SRP|NF)\b', body, re.I)
+        if named:
+            active_well = named[-1]
+        if not active_well:
+            continue
+        key = wkey(active_well)
+        # Ignore quoted historical text: WhatsApp exports repeat quoted messages
+        # inside replies, but only the newly authored lines define this transition.
+        state_text = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith(">"))
+        restarted = bool(re.search(r'^\s*[*•-]?\s*(?:the\s+)?well\s+(?:has\s+)?restarted(?:\s+again)?[.!]?\s*$|^\s*[*•-]?\s*returned\s+to\s+running\s+status[.!]?\s*$|^\s*[*•-]?\s*the\s+well\s+is\s+back\s+to\s+run(?:ning)?\b.*$', state_text, re.I | re.M))
+        stopped = bool(re.search(r'\b(?:the\s+)?well\s+(?:has\s+)?stopped\s+again\b|\bwell\s+has\s+stopped\b', state_text, re.I))
+        if restarted and not stopped:
+            opened[key] = (active_well, ts)
+        elif stopped and key in opened:
+            well, start = opened.pop(key)
+            a, b = max(start, t0), min(ts, t1)
+            if b > a:
+                runs.append({'well': well, 'key': key, 'start': a, 'end': b,
+                    'source': 'Weekly MD WhatsApp restart/stop messages',
+                    'evidence': f'Explicit restart at {start:%d-%b-%Y %H:%M}; stopped again at {ts:%d-%b-%Y %H:%M}.',
+                    'event_type': 'reported_running_interval'})
+    return runs
+
+
+def _subtract_running_intervals(events, runs):
+    """Remove explicitly reported running periods from daily stopped windows."""
+    by_key = {}
+    for run in runs:
+        by_key.setdefault(run['key'], []).append(run)
+    output = []
+    for event in events:
+        pieces = [(event['start'], event['end'])]
+        for run in by_key.get(event['key'], []):
+            remaining = []
+            for a, b in pieces:
+                if run['end'] <= a or run['start'] >= b:
+                    remaining.append((a, b))
+                else:
+                    if run['start'] > a:
+                        remaining.append((a, run['start']))
+                    if run['end'] < b:
+                        remaining.append((run['end'], b))
+            pieces = remaining
+        for a, b in pieces:
+            if b > a:
+                output.append({**event, 'start': a, 'end': b,
+                    'evidence': event['evidence'] + ' Explicit WhatsApp running interval excluded.'})
+    return output
+
 def load_md_events(path, t0, t1, log_fn=None):
     content = Path(path).read_text(encoding='utf-8', errors='ignore')
     status_events = _daily_text_events(content, t0, t1)
+    status_events = _subtract_running_intervals(status_events, _whatsapp_running_intervals(content, t0, t1))
     images = list(_image_paths(path, content))
     explicit_events = []
     if log_fn:
@@ -176,15 +250,66 @@ def load_md_events(path, t0, t1, log_fn=None):
     return merged
 
 def apply_md_events(path, results, t0, t1, log_fn=None):
-    events=load_md_events(path,t0,t1,log_fn)
-    applied, conflicts = _apply_events(events,results,t0,t1)
+    events = load_md_events(path, t0, t1, log_fn)
+    content = Path(path).read_text(encoding='utf-8', errors='ignore')
+    reported_runs = _whatsapp_running_intervals(content, t0, t1)
+
+    # Daily Stopped Wells lists provide coarse daily status, not precise event
+    # boundaries. Apply them as downtime only when they cover the complete
+    # reporting window (e.g. a well listed as stopped in every daily summary).
+    # For partial-week appearances, retain the independently calculated
+    # ForeSite downtime and expose a reconciliation conflict instead of
+    # converting one daily status snapshot into 24 hours of downtime.
+    status_by_key = {}
+    for event in events:
+        if event.get('source') == 'Weekly MD - Daily Surveillance Summary text':
+            status_by_key.setdefault(event['key'], []).append(event)
+
+    expected_seconds = max((t1 - t0).total_seconds(), 1)
+    held_status_keys = set()
+    for key, items in status_by_key.items():
+        intervals = sorted((pd.Timestamp(e['start']), pd.Timestamp(e['end'])) for e in items)
+        covered = 0.0
+        cursor = None
+        for a, b in intervals:
+            if cursor is None or a > cursor:
+                covered += max(0.0, (b - a).total_seconds())
+                cursor = b
+            elif b > cursor:
+                covered += (b - cursor).total_seconds()
+                cursor = b
+        if covered < expected_seconds - 60:
+            held_status_keys.add(key)
+
+    held_events = [e for e in events
+                   if e['key'] in held_status_keys
+                   and e.get('source') == 'Weekly MD - Daily Surveillance Summary text']
+    events_to_apply = [e for e in events if e not in held_events]
+    applied, conflicts = _apply_events(events_to_apply, results, t0, t1)
+    for r in results:
+        if r['key'] in held_status_keys:
+            held = [e for e in held_events if e['key'] == r['key']]
+            estimated = sum((e['end'] - e['start']).total_seconds() for e in held)
+            conflicts.append({
+                'well': r['well'],
+                'daily_pct': estimated / expected_seconds * 100,
+                'foresite_pct': r.get('calc_down_pct', r.get('down_pct')),
+                'review': ('Daily status lists this well as stopped for only part of the reporting '
+                           'window. The daily snapshot does not establish exact stop/restart '
+                           'boundaries for the remaining period; ForeSite-calculated downtime '
+                           'was retained instead of treating the entire daily window as a '
+                           'verified shutdown event.')
+            })
+            r['notes'] = list(r.get('notes', [])) + [
+                'Partial-week Daily Stopped Wells status is retained as supporting evidence only. '
+                'ForeSite-calculated downtime was retained pending exact Shutdown Events timestamps.'
+            ]
 
     # When a daily summary gives a complete, internally consistent fleet count
     # (tracked = running + stopped + miscommunication), the known well list can
     # resolve wells not individually named under Stopped/Miscommunication as
     # running. Apply this only when the tracked count matches the supplied
     # master well set and the well is running in EVERY daily report in-window.
-    content = Path(path).read_text(encoding='utf-8', errors='ignore')
     blocks = list(re.finditer(r'\(('+DATE+r'\s+'+TIME+r')\)\s*to\s*\(('+DATE+r'\s+'+TIME+r')\)', content, re.I))
     if blocks and len(results) > 0:
         running_windows = {r['key']: [] for r in results}
@@ -198,14 +323,23 @@ def apply_md_events(path, results, t0, t1, log_fn=None):
                 m = re.search(rf'^{label}\s*:\s*(\d+)', block, re.I | re.M)
                 return int(m.group(1)) if m else None
             tracked, running, stopped, comm = (count('Total Wells Tracked'), count('Running'), count('Stopped'), count('Miscommunication'))
-            if None in (tracked, running, stopped, comm) or tracked != len(results) or tracked != running + stopped + comm:
+            if None in (tracked, running, stopped, comm) or tracked != running + stopped + comm:
                 continue
             sm = re.search(r'Stopped\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:Miscommunication\s+Wells|$)', block, re.I | re.S)
             mm = re.search(r'Miscommunication\s+Wells\s*\([^)]*\)\s*:\s*(.*?)(?:$)', block, re.I | re.S)
             def names(m):
                 if not m: return set()
-                return {wkey(x.strip(' -*•\t')) for line in m.group(1).splitlines() for x in re.split(r',|;|\band\b', line, flags=re.I) if x.strip(' -*•\t')}
-            nonrunning = names(sm) | names(mm)
+                found = set()
+                for line in m.group(1).splitlines():
+                    for item in re.split(r',|;|\band\b', line, flags=re.I):
+                        name = item.strip(' -*•\t')
+                        if name and name.lower() not in {'none', 'no wells', 'n/a', 'na'}:
+                            found.add(wkey(name))
+                return found
+            stopped_names, comm_names = names(sm), names(mm)
+            if len(stopped_names) != stopped or len(comm_names) != comm:
+                continue
+            nonrunning = stopped_names | comm_names
             valid_windows += 1
             for r in results:
                 if r['key'] not in nonrunning:
