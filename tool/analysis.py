@@ -72,23 +72,38 @@ def downtime_esp(df, idx, rules):
 
     if power:
         pvals = pd.concat([x[1].rename(x[0]) for x in power], axis=1)
-        # If at least one power tag is current, any non-zero operating indication means RUN.
-        # STOP is assigned only when all available power tags at that timestamp are zero/below threshold.
+        # A single power channel is not sufficient to call a well stopped:
+        # zero amps OR zero frequency can also mean a missing/stale tag.
+        # Require corroboration from vibration for a stop when only one power
+        # channel is present. With both amps and frequency, both-low remains
+        # valid stop evidence; either healthy channel confirms running.
         available = pvals.notna().any(axis=1)
         running = pvals.gt(pd.Series({c: th for c, _, th in power}), axis="columns").any(axis=1)
-        down = available & ~running
         mode = "power parameters (amps/frequency)"
-        # Use vibration only for periods with no valid power-tag sample.
         no_power = ~available
-        evidence_mask = available.copy()
-        running_mask = available & running
         vib_cols = [c for c in ("vib", "vibz") if c in df and df[c].notna().any()]
+        vib = (pd.concat([step_series(df[c], idx).rename(c) for c in vib_cols], axis=1)
+               if vib_cols else pd.DataFrame(index=idx))
+        vib_valid = vib.notna().any(axis=1)
+        vib_run = vib.gt(vib_thr).any(axis=1)
+
+        if len(power) >= 2:
+            down = available & ~running
+            evidence_mask = available.copy()
+            running_mask = available & running
+        else:
+            # One electrical channel: healthy values confirm running, but low
+            # values need independent vibration corroboration before downtime.
+            corroborated_stop = available & ~running & vib_valid & ~vib_run
+            corroborated_run = available & ~running & vib_valid & vib_run
+            down = corroborated_stop
+            evidence_mask = (available & running) | corroborated_stop | corroborated_run
+            running_mask = (available & running) | corroborated_run
+            notes.append("Only one power channel is available; zero/low readings are treated as unclassified unless vibration independently corroborates the stopped state.")
+
         if vib_cols and no_power.any():
-            vib = pd.concat([step_series(df[c], idx).rename(c) for c in vib_cols], axis=1)
-            vib_valid = vib.notna().any(axis=1)
-            vib_run = vib.gt(vib_thr).any(axis=1)
-            vib_down = vib_valid & ~vib_run
-            down = down | (no_power & vib_down)
+            vib_down = no_power & vib_valid & ~vib_run
+            down = down | vib_down
             evidence_mask = evidence_mask | (no_power & vib_valid)
             running_mask = running_mask | (no_power & vib_valid & vib_run)
             if (no_power & vib_valid).any():
