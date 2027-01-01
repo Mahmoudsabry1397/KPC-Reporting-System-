@@ -23,6 +23,7 @@ from tool import pump as pp  # noqa: E402
 from tool import dyna as dy  # noqa: E402
 from tool.report import build_report  # noqa: E402
 from tool.daily_summary import apply_daily_events, apply_md_events  # noqa: E402
+from tool.evidence_engine import build_evidence  # noqa: E402
 
 INPUT = os.path.join(BASE, "input")
 OUTPUT = os.path.join(BASE, "output")
@@ -458,12 +459,16 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
                                for x in rows if x["dyna"]] + [{"Well": "(not matched)", "Dynacard files": u, "Status": "ignored"}
                                                               for u in dyna_unmatched])
     ch_ev = pd.DataFrame(chat_events)
+    intelligence_rows = build_evidence(results, chat, test_info, quality_rows, daily_conflicts, t0, t1)
+    intelligence = pd.DataFrame(intelligence_rows)
+    log(f"Evidence intelligence: {len(intelligence_rows)} cross-source evidence item(s) indexed; downtime percentages unchanged.")
     with pd.ExcelWriter(out_xlsx, engine="openpyxl") as xw:
         summary.to_excel(xw, sheet_name="Downtime summary", index=False)
         events.to_excel(xw, sheet_name="Downtime events", index=False)
         pd.DataFrame(test_info).to_excel(xw, sheet_name="Well test used", index=False)
         pd.DataFrame(cov).to_excel(xw, sheet_name="Data coverage", index=False)
         ch_ev.to_excel(xw, sheet_name="Event context", index=False)
+        intelligence.to_excel(xw, sheet_name="AI Evidence Review", index=False)
         pd.DataFrame(daily_event_rows).to_excel(xw, sheet_name="Daily Summary events", index=False)
         pd.DataFrame(daily_conflicts).to_excel(xw, sheet_name="Daily Summary conflicts", index=False)
         pump_check.to_excel(xw, sheet_name="Pump data", index=False)
