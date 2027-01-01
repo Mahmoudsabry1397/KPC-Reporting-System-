@@ -180,6 +180,21 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
             results.append(an.analyse_well(w, lift, wells[lift][w], t0, t1, rules, m, overrides))
             log(f"  {lift:3s} {w:16s} downtime {results[-1]['down_pct']:6.2f}%  ({results[-1]['mode']})")
 
+    daily_event_rows, daily_conflicts = [], []
+    md_files = [p for p in files["chat"] if os.path.splitext(p)[1].lower() in (".md", ".markdown")]
+    if md_files:
+        md_applied, md_conflicts = [], []
+        for md_path in md_files:
+            a_rows, a_conflicts = apply_md_events(md_path, results, t0, t1, log)
+            md_applied.extend(a_rows); md_conflicts.extend(a_conflicts)
+        daily_event_rows, daily_conflicts = md_applied, md_conflicts
+        log(f"Weekly MD Daily Surveillance evidence: applied {len(daily_event_rows)} event(s); {len(daily_conflicts)} well(s) need reconciliation.")
+    if files["daily"]:
+        if len(files["daily"]) > 1:
+            log("More than one Daily Summary workbook supplied; using the first file only.")
+        daily_event_rows, daily_conflicts = apply_daily_events(files["daily"][0], results, t0, t1)
+        log(f"Daily Summary: applied {len(daily_event_rows)} merged downtime event(s); {len(daily_conflicts)} conflict(s) require review.")
+
     weekly_downtime = {}
     for downtime_path in files["downtime"]:
         try:
@@ -216,21 +231,6 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         r["notes"].append(f"Weekly downtime aggregate applied: {pct:.1f}% ({down_h:.2f} h); detailed event timestamps remain evidence-based.")
     if weekly_downtime:
         log(f"Applied authoritative weekly downtime aggregate to {sum(1 for r in results if r['key'] in weekly_downtime)} matching well(s).")
-
-    daily_event_rows, daily_conflicts = [], []
-    md_files = [p for p in files["chat"] if os.path.splitext(p)[1].lower() in (".md", ".markdown")]
-    if md_files:
-        md_applied, md_conflicts = [], []
-        for md_path in md_files:
-            a_rows, a_conflicts = apply_md_events(md_path, results, t0, t1, log)
-            md_applied.extend(a_rows); md_conflicts.extend(a_conflicts)
-        daily_event_rows, daily_conflicts = md_applied, md_conflicts
-        log(f"Weekly MD Daily Surveillance evidence: applied {len(daily_event_rows)} event(s); {len(daily_conflicts)} well(s) need reconciliation.")
-    if files["daily"]:
-        if len(files["daily"]) > 1:
-            log("More than one Daily Summary workbook supplied; using the first file only.")
-        daily_event_rows, daily_conflicts = apply_daily_events(files["daily"][0], results, t0, t1)
-        log(f"Daily Summary: applied {len(daily_event_rows)} merged downtime event(s); {len(daily_conflicts)} conflict(s) require review.")
 
     per_chat, chat_events = an.link_chat(chat, [r["well"] for r in results], t0, t1)
 
