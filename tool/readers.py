@@ -212,3 +212,43 @@ def read_chat(path):
         out.append({"ts": m["ts"], "sender": m["sender"], "text": "\n".join(lines),
                     "tag_wells": tag_wells, "lift": lift, "obs": obs, "recs": recs})
     return out
+
+
+
+def read_weekly_downtime(path):
+    """Read an explicitly supplied weekly aggregate workbook; returns key -> normalized record."""
+    xl = pd.ExcelFile(path)
+    candidates = []
+    for sheet in xl.sheet_names:
+        raw = xl.parse(sheet)
+        cols = {re.sub(r"[^a-z0-9]+", "", str(c).lower()): c for c in raw.columns}
+        well_col = next((cols[k] for k in ("well", "wellname", "well_name") if k in cols), None)
+        pct_col = next((cols[k] for k in ("downtime", "downtimepct", "downtimepercent") if k in cols), None)
+        if well_col is not None and pct_col is not None:
+            candidates.append((sheet, raw, well_col, pct_col, cols))
+    if not candidates:
+        raise ValueError("Weekly downtime workbook needs columns Well and Downtime % (or Downtime).")
+    # Prefer the sheet with the greatest number of usable well/percentage rows.
+    sheet, raw, well_col, pct_col, cols = max(candidates, key=lambda x: len(x[1]))
+    start_col = next((cols[k] for k in ("reportingstart", "periodstart", "startdate") if k in cols), None)
+    end_col = next((cols[k] for k in ("reportingend", "periodend", "enddate") if k in cols), None)
+    hours_col = next((cols[k] for k in ("downtimeh", "downtimehours") if k in cols), None)
+    out = {}
+    for _, row in raw.iterrows():
+        well = str(row.get(well_col, "")).strip()
+        if not well or well.lower() == "nan":
+            continue
+        value = pd.to_numeric(pd.Series([row.get(pct_col)]), errors="coerce").iloc[0]
+        if pd.isna(value):
+            continue
+        # Excel percentage cells may be stored as fractions (0.98) or whole numbers (98).
+        if 0 <= float(value) <= 1:
+            value = float(value) * 100
+        value = max(0.0, min(100.0, float(value)))
+        start = pd.to_datetime(row.get(start_col), errors="coerce") if start_col else pd.NaT
+        end = pd.to_datetime(row.get(end_col), errors="coerce") if end_col else pd.NaT
+        hours = pd.to_numeric(pd.Series([row.get(hours_col)]), errors="coerce").iloc[0] if hours_col else pd.NA
+        out[wkey(well)] = {"well": well, "downtime_pct": value,
+                           "downtime_h": float(hours) if not pd.isna(hours) else None,
+                           "period_start": start, "period_end": end, "sheet": sheet}
+    return out
