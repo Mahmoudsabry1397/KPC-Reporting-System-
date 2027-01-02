@@ -337,18 +337,15 @@ def build_report(ctx, out_path):
     _heading(doc, "Data Quality & Parameter Availability", 16, page_break=True, space_before=0)
     quality = ctx.get("quality", [])
     if quality:
-        # Compact summary by issue type; list affected wells only.
-        by_issue = {}
-        affected_wells = set()
+        # Simple, compact table: one row per affected well.
+        grouped = {}
         for q in quality:
             well = str(q.get("well", "")).strip()
             issue = str(q.get("issue", "")).strip()
             if well and issue:
-                affected_wells.add(well)
-                by_issue.setdefault(issue, set()).add(well)
-        _para(doc, f"{len(affected_wells)} wells with data-quality issues.", size=10, bold=True, color=NAVY)
-        for issue, wells in sorted(by_issue.items()):
-            _bullet(doc, f"{issue}: {', '.join(sorted(wells))}", size=9)
+                grouped.setdefault(well, set()).add(issue)
+        qrows = [[well, " / ".join(sorted(issues))] for well, issues in sorted(grouped.items())]
+        _table(doc, ["Well", "Data Quality Issue"], [7.0, 17.0], qrows, size=9)
     else:
         _para(doc, "No data-quality issues identified in the latest Weekly MD surveillance screenshot.")
 
