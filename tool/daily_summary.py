@@ -458,3 +458,39 @@ def apply_daily_events(path,results,t0,t1):
         else: safe.append(e)
     a,c=_apply_events(safe,results,t0,t1)
     return a, conflicts+c
+
+
+def load_latest_md_quality_issues(path, known_wells, log_fn=None):
+    """Extract concise well/issue pairs from the latest screenshot embedded in a Weekly MD."""
+    content = Path(path).read_text(encoding='utf-8', errors='ignore')
+    images = list(_image_paths(path, content))
+    if not images:
+        if log_fn: log_fn('Data Quality: no screenshot assets found in the Weekly MD.')
+        return []
+    image_path = images[-1]
+    lines = _ocr_lines(image_path)
+    if any(x.startswith('__OCR_ERROR__') for x in lines):
+        if log_fn: log_fn(f'Data Quality: OCR unavailable for latest screenshot {os.path.basename(image_path)}.')
+        return []
+    issue_terms = [
+        (re.compile(r'sensor|gauge', re.I), 'Sensor / gauge issue'),
+        (re.compile(r'power|amp|frequency|electrical', re.I), 'Power parameters issue'),
+        (re.compile(r'surface|pressure transmitter', re.I), 'Surface parameters issue'),
+        (re.compile(r'miscommunication|communication|offline|no signal', re.I), 'Communication issue'),
+    ]
+    normalized = [(str(w), wkey(w)) for w in known_wells]
+    found = {}
+    for i, line in enumerate(lines):
+        context = ' '.join(lines[max(0, i-1):min(len(lines), i+2)])
+        matched_issues = [label for pattern, label in issue_terms if pattern.search(context)]
+        if not matched_issues:
+            continue
+        for display, key in normalized:
+            if key and re.search(r'(?<![A-Z0-9])' + re.escape(display) + r'(?![A-Z0-9])', context, re.I):
+                found.setdefault(key, {'well': display, 'issue': set()})['issue'].update(matched_issues)
+    result = [{'well': v['well'], 'issue': ' / '.join(sorted(v['issue'])),
+               'classification': 'Daily Surveillance screenshot',
+               'impact': '', 'action': ''} for v in found.values()]
+    if log_fn:
+        log_fn(f'Data Quality: extracted {len(result)} well(s) from latest Weekly MD screenshot ({os.path.basename(image_path)}).')
+    return sorted(result, key=lambda x: x['well'].upper())
