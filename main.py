@@ -202,7 +202,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     def whatsapp_status(body):
         lines = [str(x).strip().lstrip("*-•· ").strip() for x in body.splitlines() if str(x).strip()]
         stop_re = re.compile(r"^(?:the )?well (?:has |is |was )?(?:stopped(?: again)?|shut ?down|shutdown|tripped)(?:[.! ]|$)", re.I)
-        run_re = re.compile(r"^(?:the )?well (?:has |is |was )?(?:restarted(?: again)?|returned to (?:running|flow)(?: status)?|back to (?:running|flow)|resumed operation|back to normal running)(?:[.! ]|$)", re.I)
+        run_re = re.compile(r"^(?:the )?well (?:has |is |was )?(?:restarted(?: again)?|returned to (?:running|run|flow)(?: status)?|back to (?:running|run|flow)|resumed operation|back to normal running)(?:[.! ]|$)", re.I)
         # A status sentence is required; descriptive/history text such as "tried to
         # run after W/O ... stopped again" is not treated as a timestamped event.
         if any(stop_re.search(x) for x in lines):
@@ -242,7 +242,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
                     clip_start, clip_end = max(start, t0), min(msg["ts"], t1)
                     if clip_end > clip_start:
                         wa_events.append({"well": rr["well"], "lift": rr["lift"], "start": start,
-                                          "end": msg["ts"], "dur_h": (clip_end-clip_start).total_seconds()/3600,
+                                          "end": msg["ts"], "dur_h": (msg["ts"]-start).total_seconds()/3600,
                                           "source": "WhatsApp TXT", "note": ""})
     for key, start in open_stops.items():
         rr = name_lookup[key]
