@@ -330,7 +330,7 @@ def build_report(ctx, out_path):
         if len(ctx["events"]) > 80:
             _para(doc, f"{len(ctx['events']) - 80} more events are listed in the check file.", size=8, italic=True, color=GREY)
     else:
-        _para(doc, "No downtime events were detected for the wells with Foresite data.")
+        _para(doc, "No confirmed stop/restart events were identified in the WhatsApp TXT export.")
     conflicts = ctx.get("daily_conflicts", [])
     if conflicts:
         _heading(doc, "Daily Summary / ForeSite Reconciliation Required", 12)
