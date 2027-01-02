@@ -142,7 +142,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
         log(f"Well test sheet: {len(tests)} tests read")
     chat = []
     whatsapp_chat = []
-    for chat_path in files["chat"]"]
+    for chat_path in files["chat"]:
         parsed = read_chat(chat_path)
         chat.extend(parsed)
         if os.path.splitext(chat_path)[1].lower() == ".txt":
