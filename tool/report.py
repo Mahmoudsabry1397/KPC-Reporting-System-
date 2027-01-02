@@ -304,7 +304,9 @@ def _embed_excel_workbook(docx_path, workbook_path):
         for name, data in parts.items():
             zout.writestr(name, data)
         zout.write(workbook_path, "word/embeddings/EditableWellsPerformance.xlsx")
-\n\n# ------------------------------------------------------------------ main builder
+
+
+# ------------------------------------------------------------------ main builder
 def build_report(ctx, out_path, embedded_workbook_path=None):
     """ctx keys: title, period, prepared_by, assets, tmp, rows(list of well dicts), counts, charts, events,
     recs, exceptions"""
