@@ -337,11 +337,17 @@ def build_report(ctx, out_path):
     _heading(doc, "Data Quality & Parameter Availability", 16, page_break=True, space_before=0)
     quality = ctx.get("quality", [])
     if quality:
-        qrows = [[q["well"], q["issue"], q["classification"], q["impact"], q["action"]] for q in quality]
-        _table(doc, ["Well", "Identified Issue", "Classification", "Assessment Impact", "Required Action"],
-               [3.2, 6.0, 3.2, 6.0, 6.0], qrows, size=8)
+        # One concise row per affected well; details remain in the source screenshot.
+        grouped = {}
+        for q in quality:
+            well = q.get("well", "")
+            issue = q.get("issue", "")
+            if well and issue:
+                grouped.setdefault(well, set()).update(x.strip() for x in str(issue).split("/") if x.strip())
+        qrows = [[well, " / ".join(sorted(issues))] for well, issues in sorted(grouped.items())]
+        _table(doc, ["Well", "Issue"], [6.0, 18.0], qrows, size=9)
     else:
-        _para(doc, "No parameter-availability or zero-reading issues were detected by the automated checks.")
+        _para(doc, "No issues were identified in the latest Weekly MD surveillance screenshot.")
 
     # ---- Recommended actions
     _heading(doc, "Recommended Actions", 16, page_break=True, space_before=0)
