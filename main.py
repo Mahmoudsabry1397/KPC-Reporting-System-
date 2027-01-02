@@ -22,7 +22,7 @@ from tool import charts as ch  # noqa: E402
 from tool import pump as pp  # noqa: E402
 from tool import dyna as dy  # noqa: E402
 from tool.report import build_report  # noqa: E402
-from tool.daily_summary import apply_daily_events, apply_md_events  # noqa: E402
+from tool.daily_summary import apply_daily_events, apply_md_events, load_latest_md_quality_issues  # noqa: E402
 from tool.evidence_engine import build_evidence  # noqa: E402
 
 INPUT = os.path.join(BASE, "input")
@@ -408,6 +408,12 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
                         quality_rows.append({"well": r["well"], "issue": f"{col.upper()} not updated during confirmed running periods",
                                              "classification": "Telemetry quality issue", "impact": "Power monitoring is incomplete while the well is classified as running.",
                                              "action": "Check VSD communication, RTU polling and the corresponding ForeSite tag."})
+
+    # Data Quality is intentionally sourced only from the latest Weekly MD screenshot.
+    if md_files:
+        quality_rows = load_latest_md_quality_issues(md_files[-1], [r["well"] for r in results], log)
+    else:
+        quality_rows = []
 
     ctx = {"title": str(rules["report_title"]), "period": period, "prepared_by": str(rules["prepared_by"]),
            "assets": ASSETS, "tmp": tmp, "rows": rows, "counts": counts, "charts": charts, "events": ev_rows,
