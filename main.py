@@ -498,11 +498,11 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
                              for l in ("ESP", "RRL", "NF")}}
     out_docx = os.path.join(OUTPUT, f"{rules['report_prefix']}_{t0.day}_{t0.strftime('%b')}_to_"
                                     f"{(t1 - pd.Timedelta(days=1)).day}_{(t1 - pd.Timedelta(days=1)).strftime('%b')}.docx")
-    build_report(ctx, out_docx)
-    log(f"Word report: {out_docx}")
     out_performance = out_docx.replace(".docx", "_EDITABLE_PERFORMANCE.xlsx")
     build_performance_workbook(rows, (t1 - t0).total_seconds() / 3600, out_performance)
     log(f"Editable performance workbook: {out_performance}")
+    build_report(ctx, out_docx, embedded_workbook_path=out_performance)
+    log(f"Word report with embedded editable Excel workbook: {out_docx}")
 
     # ---- check file
     out_xlsx = out_docx.replace(".docx", "_CHECK.xlsx").replace(rules["report_prefix"], "check_" + rules["report_prefix"])
