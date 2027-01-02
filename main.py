@@ -197,6 +197,61 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
 
     per_chat, chat_events = an.link_chat(chat, [r["well"] for r in results], t0, t1)
 
+    # Downtime Events are sourced exclusively from explicit WhatsApp stop/restart
+    # status messages. ForeSite and Daily Summary events are deliberately excluded.
+    def whatsapp_status(body):
+        lines = [str(x).strip().lstrip("*-•· ").strip() for x in body.splitlines() if str(x).strip()]
+        stop_re = re.compile(r"^(?:the )?well (?:has |is |was )?(?:stopped(?: again)?|shut ?down|shutdown|tripped)(?:[.! ]|$)", re.I)
+        run_re = re.compile(r"^(?:the )?well (?:has |is |was )?(?:restarted(?: again)?|returned to (?:running|flow)(?: status)?|back to (?:running|flow)|resumed operation|back to normal running)(?:[.! ]|$)", re.I)
+        # A status sentence is required; descriptive/history text such as "tried to
+        # run after W/O ... stopped again" is not treated as a timestamped event.
+        if any(stop_re.search(x) for x in lines):
+            return "stop"
+        if any(run_re.search(x) for x in lines):
+            return "restart"
+        return None
+
+    wa_events, last_context = [], None
+    open_stops = {}
+    name_lookup = {wkey(r["well"]): r for r in results}
+    for msg in sorted(chat, key=lambda x: x["ts"]):
+        tagged_keys = [wkey(w) for w in msg.get("tag_wells", []) if wkey(w) in name_lookup]
+        explicit_keys = [k for k, rr in name_lookup.items()
+                         if re.search(r"(?<![A-Z0-9])" + re.escape(rr["well"]) + r"(?![A-Z0-9])",
+                                      msg.get("text", ""), re.I)]
+        keys = list(dict.fromkeys(tagged_keys + explicit_keys))
+        if keys:
+            last_context = (keys, msg["ts"])
+        elif last_context and msg["ts"] - last_context[1] <= pd.Timedelta(hours=3):
+            # WhatsApp follow-up replies often say only "the well restarted".
+            # Attach only these generic status sentences to the immediately
+            # preceding well context; never use this for observation messages.
+            if re.search(r"\bthe well\b", msg.get("text", ""), re.I):
+                keys = last_context[0]
+        status = whatsapp_status(msg.get("text", ""))
+        if not status or not keys:
+            continue
+        for key in keys:
+            rr = name_lookup[key]
+            if status == "stop":
+                if key not in open_stops:
+                    open_stops[key] = msg["ts"]
+            else:
+                start = open_stops.pop(key, None)
+                if start is not None and msg["ts"] > start:
+                    clip_start, clip_end = max(start, t0), min(msg["ts"], t1)
+                    if clip_end > clip_start:
+                        wa_events.append({"well": rr["well"], "lift": rr["lift"], "start": start,
+                                          "end": msg["ts"], "dur_h": (clip_end-clip_start).total_seconds()/3600,
+                                          "source": "WhatsApp TXT", "note": ""})
+    for key, start in open_stops.items():
+        rr = name_lookup[key]
+        clip_start, clip_end = max(start, t0), t1
+        if clip_end > clip_start:
+            wa_events.append({"well": rr["well"], "lift": rr["lift"], "start": start,
+                              "end": pd.NaT, "dur_h": (clip_end-clip_start).total_seconds()/3600,
+                              "source": "WhatsApp TXT", "note": "No WhatsApp restart message found; event remains open."})
+
     # ---- dynamometer cards (optional screenshots, last uploaded one is reused)
     today = pd.Timestamp.today().normalize()
     dyna_saved, dyna_unmatched = dy.store_uploads(files["dyna"], [r["well"] for r in results if r["lift"] == "RRL"],
@@ -306,31 +361,32 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     names = [r["well"] for r in results]
     charts = {"running": os.path.join(tmp, "_running.png"), "downtime": os.path.join(tmp, "_downtime.png"),
               "uptime": os.path.join(tmp, "_uptime.png")}
+    # The Overview rows are the single source for all runtime charts.
+    total_h = (t1 - t0).total_seconds() / 3600
+    by_lift = {lift: {"uptime": sum(float(x["uptime_h"]) for x in rows if x["lift"] == lift),
+                      "downtime": sum(float(x["down_h"]) for x in rows if x["lift"] == lift)}
+               for lift in ("ESP", "RRL", "NF") if any(x["lift"] == lift for x in rows)}
+    rs = {lift: (sum(1 for x in rows if x["lift"] == lift and x["down_pct"] < 99),
+                 sum(1 for x in rows if x["lift"] == lift and x["down_pct"] >= 99))
+          for lift in by_lift}
     ch.running_stopped_chart(rs, charts["running"])
-    ch.bar_chart(names, [r["down_h"] for r in results], "Downtime (hours)", charts["downtime"], "hours",
-                 color=ch.RED, fmt="{:.1f}")
-    ch.bar_chart(names, [r["uptime_h"] for r in results], "Uptime (hours)", charts["uptime"], "hours",
-                 ref=(t1 - t0).total_seconds() / 3600, fmt="{:.0f}")
+    ch.bar_chart([x["well"] for x in rows], [x["down_h"] for x in rows],
+                 "Downtime (hours)", charts["downtime"], "hours", color=ch.RED, fmt="{:.1f}")
+    ch.bar_chart([x["well"] for x in rows], [x["uptime_h"] for x in rows],
+                 "Uptime (hours)", charts["uptime"], "hours", ref=total_h, fmt="{:.0f}")
+    charts["lift_pies"] = {}
+    for lift, values in by_lift.items():
+        pie_path = os.path.join(tmp, f"_{lift.lower()}_uptime_downtime.png")
+        ch.uptime_downtime_pie(lift, values["uptime"], values["downtime"], pie_path)
+        charts["lift_pies"][lift] = pie_path
 
     ev_rows = []
-    for r in results:
-        k = r["key"]
-        near = [m for m in per_chat.get(k, [])]
-        for e in r["events"]:
-            evidence_source = e.get("source", "ForeSite signal analysis")
-            note = e.get("evidence", "") if "Daily Surveillance Summary" in evidence_source or "Weekly MD" in evidence_source else ""
-            cands = sorted(near, key=lambda m: (not m["tag_wells"], m["ts"]))
-            for m in cands:
-                first = (m["obs"][0] if m["obs"] else m["text"].split("\n")[0])
-                if first.lower().startswith("daily surveillance"):
-                    continue
-                if not note and e["start"] - pd.Timedelta(minutes=90) <= m["ts"] <= e["end"] + pd.Timedelta(minutes=90):
-                    note = professional_comment(first)[:180]
-                    break
-            ev_rows.append({"well": r["well"], "lift": r["lift"], "start": e["start"].strftime("%d-%b %H:%M"),
-                            "end": "still stopped" if e["end"] >= t1 else e["end"].strftime("%d-%b %H:%M"),
-                            "dur_h": e["dur_min"] / 60, "source": evidence_source, "note": note,
-                            "_ts": e["start"]})
+    for e in wa_events:
+        ev_rows.append({"well": e["well"], "lift": e["lift"],
+                        "start": e["start"].strftime("%d-%b %H:%M"),
+                        "end": "still stopped" if pd.isna(e["end"]) else e["end"].strftime("%d-%b %H:%M"),
+                        "dur_h": e["dur_h"], "source": e["source"], "note": e["note"],
+                        "_ts": e["start"]})
     ev_rows.sort(key=lambda e: (e["well"], e["_ts"]))
 
     rec_rows = []
