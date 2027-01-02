@@ -141,15 +141,20 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     if tests is not None:
         log(f"Well test sheet: {len(tests)} tests read")
     chat = []
-    for chat_path in files["chat"]:
+    whatsapp_chat = []
+    for chat_path in files["chat"]"]
         parsed = read_chat(chat_path)
         chat.extend(parsed)
+        if os.path.splitext(chat_path)[1].lower() == ".txt":
+            whatsapp_chat.extend(parsed)
         log(f"Weekly chat export: {os.path.basename(chat_path)} ({len(parsed)} messages)")
     historical_paths = [os.path.join(DATA, "chat_history", "master" + ext) for ext in (".txt", ".md")]
     for historical_chat in historical_paths:
         if os.path.exists(historical_chat):
             parsed = read_chat(historical_chat)
             chat.extend(parsed)
+            if os.path.splitext(historical_chat)[1].lower() == ".txt":
+                whatsapp_chat.extend(parsed)
             log(f"Stored historical chat archive ({os.path.basename(historical_chat)}): {len(parsed)} messages")
     # De-duplicate overlapping exports (e.g. master archive + weekly extract).
     seen_chat = set()
@@ -160,7 +165,11 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
             seen_chat.add(sig)
             unique_chat.append(msg)
     chat = unique_chat
-    log(f"Combined chat history: {len(chat)} unique messages read")
+    seen_wa = set()
+    whatsapp_chat = [m for m in sorted(whatsapp_chat, key=lambda x: x["ts"])
+                     if not ((m["ts"], m["sender"], m["text"]) in seen_wa
+                             or seen_wa.add((m["ts"], m["sender"], m["text"])))]
+    log(f"Combined chat history: {len(chat)} unique messages read; WhatsApp TXT event source: {len(whatsapp_chat)} messages")
 
     well_lift = {w: lift for lift, d in wells.items() for w in d}
     data_master = os.path.join(DATA, "settings", "wells_master.xlsx")
@@ -219,7 +228,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     wa_events, last_context = [], None
     open_stops = {}
     name_lookup = {wkey(r["well"]): r for r in results}
-    for msg in sorted(chat, key=lambda x: x["ts"]):
+    for msg in sorted(whatsapp_chat, key=lambda x: x["ts"]):
         tagged_keys = [wkey(w) for w in msg.get("tag_wells", []) if wkey(w) in name_lookup]
         explicit_keys = [k for k, rr in name_lookup.items()
                          if re.search(r"(?<![A-Z0-9])" + re.escape(rr["well"]) + r"(?![A-Z0-9])",
