@@ -224,8 +224,88 @@ def _fit_cm(path, max_w, max_h):
     return width, width * ratio
 
 
-# ------------------------------------------------------------------ main builder
-def build_report(ctx, out_path):
+
+def _embed_excel_workbook(docx_path, workbook_path):
+    """Embed the generated XLSX as an Excel OLE object in the Word package."""
+    import os
+    import re
+    import zipfile
+    from lxml import etree
+
+    if not workbook_path or not os.path.isfile(workbook_path):
+        raise FileNotFoundError("Editable performance workbook was not created.")
+
+    ns = {
+        "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        "rel": "http://schemas.openxmlformats.org/package/2006/relationships",
+        "ct": "http://schemas.openxmlformats.org/package/2006/content-types",
+    }
+    with zipfile.ZipFile(docx_path, "r") as zin:
+        parts = {name: zin.read(name) for name in zin.namelist()}
+
+    doc = etree.fromstring(parts["word/document.xml"])
+    rels = etree.fromstring(parts["word/_rels/document.xml.rels"])
+    types = etree.fromstring(parts["[Content_Types].xml"])
+
+    # Find the exact overview heading and insert the embedded workbook immediately below it.
+    heading = None
+    for p in doc.xpath(".//w:p", namespaces=ns):
+        if "".join(p.xpath(".//w:t/text()", namespaces=ns)).strip() == "Wells Performance Overview":
+            heading = p
+            break
+    if heading is None:
+        raise RuntimeError("Wells Performance Overview heading was not found in the Word report.")
+
+    used = []
+    for rel in rels:
+        m = re.fullmatch(r"rId(\\d+)", rel.get("Id", ""))
+        if m:
+            used.append(int(m.group(1)))
+    rid = "rId" + str(max(used or [0]) + 1)
+    rel = etree.SubElement(rels, "{%s}Relationship" % ns["rel"])
+    rel.set("Id", rid)
+    rel.set("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject")
+    rel.set("Target", "embeddings/EditableWellsPerformance.xlsx")
+
+    # Register the embedded XLSX package content type.
+    if not types.xpath("./ct:Default[@Extension='xlsx']", namespaces=ns):
+        default = etree.SubElement(types, "{%s}Default" % ns["ct"])
+        default.set("Extension", "xlsx")
+        default.set("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    p = etree.Element("{%s}p" % ns["w"])
+    ppr = etree.SubElement(p, "{%s}pPr" % ns["w"])
+    jc = etree.SubElement(ppr, "{%s}jc" % ns["w"])
+    jc.set("{%s}val" % ns["w"], "center")
+    run = etree.SubElement(p, "{%s}r" % ns["w"])
+    obj = etree.SubElement(run, "{%s}object" % ns["w"])
+    obj.set("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}dxaOrig", "2400")
+    obj.set("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}dyaOrig", "1200")
+    shape = etree.SubElement(obj, "{urn:schemas-microsoft-com:vml}shape")
+    shape.set("id", "_x0000_i1025")
+    shape.set("type", "#_x0000_t75")
+    shape.set("style", "width:180pt;height:90pt")
+    shape.set("o:ole", "")
+    imagedata = etree.SubElement(shape, "{urn:schemas-microsoft-com:office:office}OLEObject")
+    imagedata.set("Type", "Embed")
+    imagedata.set("ProgID", "Excel.Sheet.12")
+    imagedata.set("ShapeID", "_x0000_i1025")
+    imagedata.set("DrawAspect", "Icon")
+    imagedata.set("ObjectID", "_192837465")
+    imagedata.set("{%s}id" % ns["r"], rid)
+    anchor = heading
+    anchor.addnext(p)
+
+    parts["word/document.xml"] = etree.tostring(doc, xml_declaration=True, encoding="UTF-8", standalone=True)
+    parts["word/_rels/document.xml.rels"] = etree.tostring(rels, xml_declaration=True, encoding="UTF-8", standalone=True)
+    parts["[Content_Types].xml"] = etree.tostring(types, xml_declaration=True, encoding="UTF-8", standalone=True)
+    with zipfile.ZipFile(docx_path, "w", zipfile.ZIP_DEFLATED) as zout:
+        for name, data in parts.items():
+            zout.writestr(name, data)
+        zout.write(workbook_path, "word/embeddings/EditableWellsPerformance.xlsx")
+\n\n# ------------------------------------------------------------------ main builder
+def build_report(ctx, out_path, embedded_workbook_path=None):
     """ctx keys: title, period, prepared_by, assets, tmp, rows(list of well dicts), counts, charts, events,
     recs, exceptions"""
     doc = Document()
