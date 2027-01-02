@@ -107,6 +107,21 @@ def bar_chart(names, values, title, path, ylabel, color=NAVY, ref=None, fmt="{:.
     plt.close(fig)
 
 
+def uptime_downtime_pie(lift, uptime_h, downtime_h, path):
+    """One lift-type pie: share of total hours spent running vs stopped."""
+    fig, ax = plt.subplots(figsize=(4.0, 2.8))
+    vals = [max(float(uptime_h), 0.0), max(float(downtime_h), 0.0)]
+    if sum(vals) <= 0:
+        vals = [1.0, 0.0]
+    ax.pie(vals, labels=["Uptime", "Downtime"], autopct=lambda p: f"{p:.1f}%" if p > 0 else "",
+           startangle=90, counterclock=False, textprops={"fontsize": 8},
+           colors=[NAVY, RED], wedgeprops={"linewidth": 1, "edgecolor": "white"})
+    ax.set_title(f"{lift} | Uptime vs Downtime", fontsize=10, fontweight="bold")
+    fig.tight_layout()
+    fig.savefig(path, dpi=120)
+    plt.close(fig)
+
+
 def running_stopped_chart(counts, path):
     """counts: {lift: (running, stopped)}"""
     fig, ax = plt.subplots(figsize=(5.2, 2.4))
