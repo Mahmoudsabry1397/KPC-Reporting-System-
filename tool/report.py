@@ -259,7 +259,7 @@ def _embed_excel_workbook(docx_path, workbook_path):
 
     used = []
     for rel in rels:
-        m = re.fullmatch(r"rId(\\d+)", rel.get("Id", ""))
+        m = re.fullmatch(r"rId(\d+)", rel.get("Id", ""))
         if m:
             used.append(int(m.group(1)))
     rid = "rId" + str(max(used or [0]) + 1)
