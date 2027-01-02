@@ -22,6 +22,7 @@ from tool import charts as ch  # noqa: E402
 from tool import pump as pp  # noqa: E402
 from tool import dyna as dy  # noqa: E402
 from tool.report import build_report  # noqa: E402
+from tool.performance_workbook import build_performance_workbook  # noqa: E402
 from tool.daily_summary import apply_daily_events, apply_md_events, load_latest_md_quality_issues  # noqa: E402
 from tool.evidence_engine import build_evidence  # noqa: E402
 
@@ -499,6 +500,9 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
                                     f"{(t1 - pd.Timedelta(days=1)).day}_{(t1 - pd.Timedelta(days=1)).strftime('%b')}.docx")
     build_report(ctx, out_docx)
     log(f"Word report: {out_docx}")
+    out_performance = out_docx.replace(".docx", "_EDITABLE_PERFORMANCE.xlsx")
+    build_performance_workbook(rows, (t1 - t0).total_seconds() / 3600, out_performance)
+    log(f"Editable performance workbook: {out_performance}")
 
     # ---- check file
     out_xlsx = out_docx.replace(".docx", "_CHECK.xlsx").replace(rules["report_prefix"], "check_" + rules["report_prefix"])
@@ -555,7 +559,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
                 ws.column_dimensions[col[0].column_letter].width = min(max(width + 2, 10), 70)
     log(f"Check file: {out_xlsx}")
     log("Done.")
-    return out_docx, out_xlsx
+    return out_docx, out_xlsx, out_performance
 
 
 if __name__ == "__main__":
