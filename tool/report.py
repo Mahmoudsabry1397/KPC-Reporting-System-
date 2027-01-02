@@ -314,6 +314,12 @@ def build_report(ctx, out_path):
     _heading(doc, "Downtime Analysis", 16, page_break=True, space_before=0)
     doc.add_paragraph().add_run().add_picture(ctx["charts"]["downtime"], width=Cm(24.5))
     doc.add_paragraph().add_run().add_picture(ctx["charts"]["uptime"], width=Cm(24.5))
+    if ctx["charts"].get("lift_pies"):
+        _heading(doc, "Uptime / Downtime by Lift Type", 13)
+        for lift in ("ESP", "RRL", "NF"):
+            pie_path = ctx["charts"]["lift_pies"].get(lift)
+            if pie_path:
+                doc.add_paragraph().add_run().add_picture(pie_path, width=Cm(8.2))
     _heading(doc, "Downtime Events", 13, page_break=True, space_before=0)
     if ctx["events"]:
         ev_rows = [[e["well"], e["lift"], e["start"], e["end"], f"{e['dur_h']:.2f}", e["note"]] for e in ctx["events"][:80]]
