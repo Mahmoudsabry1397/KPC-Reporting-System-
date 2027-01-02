@@ -201,8 +201,13 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     # status messages. ForeSite and Daily Summary events are deliberately excluded.
     def whatsapp_status(body):
         lines = [str(x).strip().lstrip("*-•· ").strip() for x in body.splitlines() if str(x).strip()]
-        stop_re = re.compile(r"^(?:the )?well (?:has |is |was )?(?:stopped(?: again)?|shut ?down|shutdown|tripped)(?:[.! ]|$)", re.I)
-        run_re = re.compile(r"^(?:the )?well (?:has |is |was )?(?:restarted(?: again)?|returned to (?:running|run|flow)(?: status)?|back to (?:running|run|flow)|resumed operation|back to normal running)(?:[.! ]|$)", re.I)
+        stop_re = re.compile(
+            r"^(?:(?:the )?well (?:has |is |was )?(?:stopped(?: again)?|shut ?down|shutdown|tripped)(?:[.! ]|$)"
+            r"|(?:the )?well is currently experiencing an? idle cycle\\b"
+            r"|after investigation, (?:the )?well stopped(?: due to.*)?)", re.I)
+        run_re = re.compile(
+            r"^(?:(?:the )?well (?:has |is |was )?(?:restarted(?: again)?|returned to (?:running|run|flow)(?: status)?|back to (?:running|run|flow)|resumed operation|back to normal running)(?:[.! ]|$)"
+            r"|following .*?, (?:the )?well is operated currently\\b)", re.I)
         # A status sentence is required; descriptive/history text such as "tried to
         # run after W/O ... stopped again" is not treated as a timestamped event.
         if any(stop_re.search(x) for x in lines):
