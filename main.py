@@ -16,7 +16,7 @@ import pandas as pd
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
 from tool.config import load_rules, load_master, wkey, num  # noqa: E402
-from tool.readers import read_foresite, read_tests, read_chat, read_weekly_downtime  # noqa: E402
+from tool.readers import read_foresite, read_tests, read_chat  # noqa: E402
 from tool import analysis as an  # noqa: E402
 from tool import charts as ch  # noqa: E402
 from tool import pump as pp  # noqa: E402
@@ -98,7 +98,7 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
     os.makedirs(tmp, exist_ok=True)
     rules, overrides = load_rules(os.path.join(SETTINGS, "rules.xlsx"))
 
-    files = {"ESP": [], "RRL": [], "NF": [], "test": [], "chat": [], "dyna": [], "pdf": [], "daily": [], "downtime": []}
+    files = {"ESP": [], "RRL": [], "NF": [], "test": [], "chat": [], "dyna": [], "pdf": [], "daily": []}
     for f in sorted(os.listdir(INPUT)):
         if f.startswith("~$") or f.startswith("_"):
             continue
@@ -194,43 +194,6 @@ def main(input_dir=None, output_dir=None, settings_dir=None, log_fn=None, data_d
             log("More than one Daily Summary workbook supplied; using the first file only.")
         daily_event_rows, daily_conflicts = apply_daily_events(files["daily"][0], results, t0, t1)
         log(f"Daily Summary: applied {len(daily_event_rows)} merged downtime event(s); {len(daily_conflicts)} conflict(s) require review.")
-
-    weekly_downtime = {}
-    for downtime_path in files["downtime"]:
-        try:
-            parsed = read_weekly_downtime(downtime_path)
-            weekly_downtime.update(parsed)
-            log(f"Weekly downtime aggregate: {len(parsed)} well(s) read from {os.path.basename(downtime_path)}.")
-        except Exception as exc:
-            log(f"WARNING: could not read weekly downtime aggregate {os.path.basename(downtime_path)}: {exc}")
-    # The supplied aggregate is authoritative for the report-period percentage.
-    # It does not fabricate event boundaries; detailed event evidence remains separate.
-    for r in results:
-        agg = weekly_downtime.get(r["key"])
-        if not agg:
-            continue
-        if pd.notna(agg["period_start"]) and abs((pd.Timestamp(agg["period_start"]) - t0).total_seconds()) > 3600:
-            log(f"WARNING: weekly aggregate period start mismatch for {r['well']}; aggregate not applied.")
-            continue
-        if pd.notna(agg["period_end"]) and abs((pd.Timestamp(agg["period_end"]) - t1).total_seconds()) > 3600:
-            log(f"WARNING: weekly aggregate period end mismatch for {r['well']}; aggregate not applied.")
-            continue
-        pct = agg["downtime_pct"]
-        total_h = (t1 - t0).total_seconds() / 3600
-        down_h = agg["downtime_h"] if agg["downtime_h"] is not None else total_h * pct / 100
-        r["down_pct"] = pct
-        r["down_h"] = down_h
-        r["down_min"] = down_h * 60
-        r["uptime_h"] = max(0.0, total_h - down_h)
-        r["unknown_h"] = 0.0
-        if pct >= 99:
-            r["state_end"] = "Stopped"
-        elif pct <= 0:
-            r["state_end"] = "Running"
-        r["mode"] = "authoritative weekly downtime aggregate"
-        r["notes"].append(f"Weekly downtime aggregate applied: {pct:.1f}% ({down_h:.2f} h); detailed event timestamps remain evidence-based.")
-    if weekly_downtime:
-        log(f"Applied authoritative weekly downtime aggregate to {sum(1 for r in results if r['key'] in weekly_downtime)} matching well(s).")
 
     per_chat, chat_events = an.link_chat(chat, [r["well"] for r in results], t0, t1)
 
