@@ -84,14 +84,12 @@ esp_files = st.file_uploader("ESP data from Foresite (Excel or CSV; every sheet 
 rrl_files = st.file_uploader("RRL data from Foresite (Excel or CSV)", accept_multiple_files=True, type=XL, key="rrl")
 nf_files = st.file_uploader("NF data from Foresite (Excel or CSV)", accept_multiple_files=True, type=XL, key="nf")
 test_file = st.file_uploader("Well test sheet (Excel)", type=["xlsx", "xlsm"], key="test")
-downtime_file = st.file_uploader("Weekly downtime overview (Excel; optional but authoritative for weekly downtime %)", type=["xlsx", "xlsm", "xls"], key="weekly_downtime")
 st.caption("Upload the complete historical WhatsApp export once. It is retained in team storage when GitHub team storage is enabled. Then upload the current week's extracted chat each reporting cycle.")
 history_chat_file = st.file_uploader("Historical WhatsApp archive - upload once (.txt or .md)", type=["txt", "md"], key="chat_history")
 chat_files = st.file_uploader("Weekly WhatsApp export / Weekly MD (contains Daily Surveillance screenshots) (.txt or .md)", accept_multiple_files=True, type=["txt", "md"], key="chat_weekly")
-st.caption("The Weekly MD is scanned for Daily Surveillance Summary text and embedded/linked screenshots. The optional Weekly Downtime Overview is used as the authoritative weekly percentage; exact event times still come only from timestamped evidence.")
+st.caption("The Weekly MD is scanned for Daily Surveillance Summary text and embedded/linked screenshots. Downtime and runtime are calculated automatically from available operational evidence.")
 weekly = [(f, "ESP__") for f in (esp_files or [])] + [(f, "RRL__") for f in (rrl_files or [])] + \
          [(f, "NF__") for f in (nf_files or [])] + ([(test_file, "TEST__")] if test_file else []) + \
-          ([(downtime_file, "DOWNTIME__")] if downtime_file else []) + \
          [(f, "WEEKLY_CHAT__") for f in (chat_files or [])]
 have_data = bool(esp_files or rrl_files or nf_files)
 
