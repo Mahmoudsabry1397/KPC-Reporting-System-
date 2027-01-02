@@ -23,7 +23,7 @@ if BASE not in sys.path:
 
 REQUIRED = ["main.py", "requirements.txt",
             "tool/config.py", "tool/readers.py", "tool/analysis.py", "tool/charts.py", "tool/pump.py",
-            "tool/report.py", "tool/dyna.py", "tool/store.py", "settings/rules.xlsx", "settings/wells_master.xlsx",
+            "tool/report.py", "tool/performance_workbook.py", "tool/dyna.py", "tool/store.py", "settings/rules.xlsx", "settings/wells_master.xlsx",
             "settings/pump_curves.xlsx", "settings/assets/cover_bg.png", "settings/assets/logo_weatherford.png",
             "settings/assets/logo_khalda.png", "settings/assets/logo_foresite.png"]
 _missing = [f for f in REQUIRED if not os.path.exists(os.path.join(BASE, f))]
@@ -152,9 +152,10 @@ if st.button("Generate report", type="primary", disabled=not have_data):
                 with LOCK:
                     paths = tool_main.main(inp, out, sett, logs.append, data)
                 if paths:
-                    docx_path, xlsx_path = paths
+                    docx_path, xlsx_path, performance_path = paths
                     result = {"docx": (os.path.basename(docx_path), open(docx_path, "rb").read()),
-                              "xlsx": (os.path.basename(xlsx_path), open(xlsx_path, "rb").read())}
+                              "xlsx": (os.path.basename(xlsx_path), open(xlsx_path, "rb").read()),
+                              "performance": (os.path.basename(performance_path), open(performance_path, "rb").read())}
                     mp = os.path.join(data, "settings", "wells_master.xlsx")
                     if os.path.exists(mp):
                         result["master"] = open(mp, "rb").read()
@@ -183,6 +184,9 @@ if res:
         st.info(n)
     st.download_button("Download Word report", res["docx"][1], file_name=res["docx"][0], mime=DOCX_MIME)
     st.download_button("Download check file (Excel)", res["xlsx"][1], file_name=res["xlsx"][0], mime=XLSX_MIME)
+    st.download_button("Download editable Wells Performance + Charts (Excel)", res["performance"][1],
+                       file_name=res["performance"][0], mime=XLSX_MIME)
+    st.caption("Edit the blue cells in the editable performance workbook. Downtime/uptime hours and lift-type charts recalculate from the table.")
     if "master" in res and not sync:
         st.download_button("Download updated wells_master.xlsx (new wells added)", res["master"],
                            file_name="wells_master.xlsx", mime=XLSX_MIME)
