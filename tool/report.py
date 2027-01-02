@@ -535,3 +535,5 @@ def build_report(ctx, out_path, embedded_workbook_path=None):
             note = pi["foot"]
             _para(doc, note, size=8, italic=True, color=GREY)
     doc.save(out_path)
+    if embedded_workbook_path:
+        _embed_excel_workbook(out_path, embedded_workbook_path)
